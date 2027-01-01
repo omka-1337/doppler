@@ -3,6 +3,88 @@
         "dashboard": "Dashboard",
         "logout": "Log out"
     },
+    "home": {
+        "nav": "All bots",
+        "back": "Back to all bots",
+        "title": "Your bots",
+        "description": "Each bot has its own servers, plugins, settings and log.",
+        "add": "Add a bot",
+        "loading": "Loading bots...",
+        "add_title": "Add a bot",
+        "add_portal": "Create an application in the Discord Developer Portal, or open one you already have.",
+        "add_intents": "On its Bot page, turn on Server Members Intent and Message Content Intent.",
+        "add_token": "On the same page, choose Reset Token and paste the token here.",
+        "token": "Bot token",
+        "cancel": "Cancel",
+        "done": "Done",
+        "invite_hint": "The first server it joins becomes its main server. It leaves any other, unless you allow several in its settings.",
+        "invite": "Invite to a server"
+    },
+    "access": {
+        "title": "Access",
+        "login": "Sign in with your Discord account.",
+        "signup": "New here? This signs you up as well. You can then ask the owner for access.",
+        "redirect_help": "Setting this up, or does Discord say \"Invalid OAuth2 redirect_uri\"?",
+        "signed_in_as": "Signed in as",
+        "ask": "Ask for access",
+        "check": "Check again",
+        "other": "Use another account",
+        "new": {
+            "title": "You don't have access yet",
+            "text": "Ask for it here. The owner sees your Discord name and picture, and decides what you can do."
+        },
+        "pending": {
+            "title": "Waiting for the owner",
+            "text": "Your request was sent. This page lets you in by itself once it is approved."
+        },
+        "declined": {
+            "title": "You don't have access",
+            "text": "The owner declined your request. Contact them if you think that is a mistake."
+        },
+        "closed": {
+            "title": "You don't have access",
+            "text": "Sign-up is closed. Ask the owner to open it if you should have access."
+        }
+    },
+    "staff": {
+        "title": "Staff",
+        "description": "Who else can use this dashboard, and what they can do. The owner and administrators of the main bot's main server always have full access, so they are not listed here.",
+        "open": "Let people ask for access",
+        "open_hint": "Anyone who signs in with Discord can then ask. They can do nothing until you approve them.",
+        "loading": "Loading staff...",
+        "role": "Role",
+        "roles": {
+            "moderator": {
+                "name": "Moderator",
+                "text": "Opens the plugin pages you choose, such as tickets. Nothing else can be changed."
+            },
+            "manager": {
+                "name": "Manager",
+                "text": "Opens every plugin page, turns plugins on and off, and changes their settings. Cannot install plugins, or see tokens, keys or the log."
+            }
+        },
+        "plugins": "Plugin pages",
+        "plugins_hint": "They can use everything on these pages, including any settings there.",
+        "bots": "Bots"
+    },
+    "history": {
+        "title": "Activity",
+        "description": "Who changed what in this dashboard, and when. Tokens, keys and texts are never kept here, only that they changed.",
+        "person": "Person",
+        "everyone": "Everyone",
+        "bot": "Bot",
+        "all_bots": "All bots",
+        "search": "Search",
+        "loading": "Loading activity...",
+        "older": "Show older"
+    },
+    "nav": {
+        "menu": "Menu",
+        "open": "Open the menu",
+        "close": "Close the menu",
+        "server": "Server",
+        "waiting": "Waiting for the bot to list its plugin pages..."
+    },
     "tabs": {
         "stats": "📊 Stats",
         "plugins": "🧠 Plugins",
@@ -15,6 +97,10 @@
         "latency": "Latency",
         "cpu": "CPU (host)",
         "ram": "RAM (host)",
+        "power": "Start or stop the bot",
+        "start": "Start",
+        "restart": "Restart",
+        "stop": "Stop",
         "live_logs": "Live logs",
         "connecting": "Connecting..."
     },
@@ -23,11 +109,46 @@
         "description": "Managing Bot Settings and AI Behavior ",
         "save": "💾 Save the main settings",
         "tab1": "🌐 Main Settings",
+        "tab_servers": "🏠 Servers",
+        "servers": {
+            "title": "Servers",
+            "several": "Allow several servers",
+            "several_hint": "Off: the bot leaves every server but its main one. On: it stays where it is invited, and each server has its own plugin settings.",
+            "loading": "Loading servers...",
+            "invite": "Invite to another server",
+            "next": "In a new server every plugin starts turned off. Choose the server in the menu, then turn on and set up what it needs under Plugins. Some plugins only work in the main server.",
+            "public": "Anyone with the invite link can add the bot. To keep that to yourself, turn off Public Bot on its page in the Discord Developer Portal.",
+            "home_locked": "Cannot be changed while several servers are allowed."
+        },
         "tab4": "🔑 API & System",
+        "tab_backup": "💾 Backup",
+        "backup": {
+            "create_title": "Make a backup",
+            "create_description": "One file with this bot's settings, which plugins are on, and everything its plugins have stored. The bot keeps running.",
+            "password": "Password for the file",
+            "password_hint": "At least 8 characters. Plugins may store keys of their own, so the whole file is encrypted. Without this password it cannot be opened by anyone, so keep it somewhere safe.",
+            "create": "⬇ Download backup",
+            "not_included": "Not in the file: the Discord bot token, the client secret, the AI provider keys, which servers the bot may stay in, and the plugins' code.",
+            "restore_title": "Restore a backup",
+            "restore_description": "Replaces all of this bot's settings and plugin data with what is in the file. You can check what it contains before anything changes.",
+            "file": "Backup file",
+            "restore_password": "Its password",
+            "restore": "Check the file",
+            "undo_title": "Undo the last restore",
+            "undo": "↩ Undo restore"
+        },
+        "presence": {
+            "title": "Members' online status",
+            "switch": "See online status and activity",
+            "hint": "Lets this bot and its plugins see who is online, idle or offline, and what they are playing or listening to. Only turn it on if a plugin needs it. The bot restarts.",
+            "portal": "Discord has a switch of its own that must be on first: Presence Intent, on the bot's page in the Developer Portal.",
+            "portal_link": "Open that page",
+            "retry": "Try again"
+        },
         "main_settings": {
             "title": "Main Settings",
             "sub_title2": "Home Guild ID",
-            "description2": "This bot only operates in one server. Auto-locked to the first server it joins; leave it as-is unless you're deliberately moving the bot to a different server (the bot will leave any other server it's invited to).",
+            "description2": "The bot's main server: the first one it joined. Leave it as-is unless you're deliberately moving the bot to a different server. The bot leaves every other server, unless you allow several under Servers.",
             "save": "💾 Save settings"
         },
         "system": {
@@ -35,10 +156,28 @@
             "description": "Management of access tokens and system API keys.",
             "warning": "Attention: Changing the Discord Bot Token triggers an automatic restart of the container to apply the new settings. The web panel may be temporarily unavailable for 5–10 seconds.",
             "field1_title": "Discord Bot Token",
-            "field1_description": "Hover your mouse over the field to view the token.",
+            "field1_description": "Use Show to view the token.",
             "field2_title": "Discord Client Secret",
             "field2_description": "From your app's OAuth2 page in the Developer Portal. Setting this turns on dashboard login (the Client ID is detected automatically). The login page shows the redirect URI you'll need to register there.",
             "save": "💾 Save settings"
+        },
+        "tab_profile": "🎨 Profile",
+        "profile": {
+            "title": "Profile",
+            "description": "How this bot looks on Discord. Changes are saved to Discord and show in every server it is in.",
+            "name": "Name",
+            "name_hint": "2 to 32 characters. Discord only allows a few name changes in a short time.",
+            "about": "Description",
+            "about_hint": "Shown as About Me on the bot's profile.",
+            "picture": "Picture",
+            "picture_hint": "PNG, JPEG or GIF, up to 10 MB. Square works best.",
+            "banner": "Banner",
+            "banner_hint": "PNG, JPEG or GIF, up to 10 MB. 680 × 240 pixels works best.",
+            "choose": "Choose an image",
+            "remove": "Remove",
+            "preview": "Preview",
+            "save": "💾 Save profile",
+            "undo": "Undo changes"
         },
         "tab_providers": "🔐 AI Provider",
         "providers": {

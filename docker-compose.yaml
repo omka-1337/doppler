@@ -19,14 +19,18 @@ services:
       - LAVALINK_URI=${LAVALINK_URI:-}
       - YOUTUBE_OAUTH_REFRESH_TOKEN=${YOUTUBE_OAUTH_REFRESH_TOKEN:-}
     volumes:
-      - .:/app
-      # .env is mounted over with an empty file: the project bind mount would
-      # otherwise hand every secret in it to any installed plugin.
-      - /dev/null:/app/.env:ro
+      # Never the project directory itself. It holds .env and secrets/, and code
+      # that runs elsewhere: a plugin that could change the dashboard, this file
+      # or a git hook could use them to read the AI keys.
+      - ./dopplerbot:/app/dopplerbot:ro
+      - ./savedata:/app/savedata
+      - ./logs:/app/logs
       # The two directories that decide what is trusted and what gets loaded.
       # Only the broker may write them.
       - ./config:/app/config:ro
       - ./plugins:/app/plugins:ro
+      # Python packages approved for plugins. Also only written by the broker.
+      - ./packages:/app/packages:ro
     depends_on:
       # service_healthy, not a bare dependency: a bare one waits only for the
       # container to exist. The bot asks the broker for sidecars the moment its
@@ -48,6 +52,13 @@ services:
       - "8000:8000"
     volumes:
       - .:/app
+      # Proves to the broker that a request is from the dashboard. Never give
+      # this to the bot: a plugin could then trust its own source.
+      - broker-access:/access:ro
+    tmpfs:
+      # Covers secrets/ with an empty directory. The dashboard reads files that
+      # plugins can write, so it must not have the AI keys to give away.
+      - /app/secrets
     depends_on:
       - bot
 
@@ -86,8 +97,12 @@ services:
       # The writable side of the two directories the bot only reads.
       - ./config:/config
       - ./plugins:/plugins
-      # Provider API keys. Mounted here and nowhere else -- in particular not
-      # in the bot, so plugin code cannot read them.
+      - ./packages:/packages
+      # Provider API keys. No other container can see them.
       - ./secrets:/secrets
+      - broker-access:/access
     expose:
       - "8002"
+
+volumes:
+  broker-access:

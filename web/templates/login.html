@@ -14,7 +14,7 @@
         <div class="text-center mb-6">
             <div class="text-4xl mb-3">🔒</div>
             <h1 class="text-xl font-bold text-white mb-1">Bot Dashboard</h1>
-            <p class="text-sm text-gray-400">Only the server owner or an administrator can sign in.</p>
+            <p class="text-sm text-gray-400">{{ t.access.login }}</p>
         </div>
 
         {% if error %}
@@ -23,10 +23,19 @@
         </p>
         {% endif %}
 
+        {% if discord_auth_url %}
+        <a href="{{ discord_auth_url }}"
+            class="block w-full bg-[#5865f2] hover:bg-[#4752c4] text-white text-center font-bold py-2.5 rounded transition shadow-md text-sm">
+            Continue with Discord
+        </a>
+        <p class="text-xs text-gray-400 text-center mt-3 leading-relaxed">{{ t.access.signup }}</p>
+        {% endif %}
+
         <!-- Redirect URI setup: the one thing that has to be done by hand -->
-        <div class="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3.5 mb-5">
-            <p class="text-[11px] text-amber-300/90 leading-relaxed mb-2.5">
-                ⚠️ Before your first login, this exact address must be added to your bot application's
+        <details {% if error or not discord_auth_url %}open{% endif %} class="bg-amber-500/10 border border-amber-500/30 rounded-lg p-3.5 mt-6">
+            <summary class="text-xs text-amber-300 font-semibold cursor-pointer">{{ t.access.redirect_help }}</summary>
+            <p class="text-[11px] text-amber-300/90 leading-relaxed my-2.5">
+                Before the first login, this exact address must be added to your bot application's
                 <strong>OAuth2 → Redirects</strong> list in the Discord Developer Portal — otherwise Discord will
                 answer with "Invalid OAuth2 redirect_uri".
             </p>
@@ -44,14 +53,7 @@
                 class="text-[11px] text-indigo-400 hover:text-indigo-300 font-semibold">
                 Open the Developer Portal ↗
             </a>
-        </div>
-
-        {% if discord_auth_url %}
-        <a href="{{ discord_auth_url }}"
-            class="block w-full bg-[#5865f2] hover:bg-[#4752c4] text-white text-center font-bold py-2.5 rounded transition shadow-md text-sm">
-            Login with Discord
-        </a>
-        {% endif %}
+        </details>
     </div>
 
     <script>

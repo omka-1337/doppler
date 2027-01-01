@@ -1,0 +1,90 @@
+/* The shared look for plugin pages. A page gets it by setting "ui": true under
+   "page" in its plugin.json; pages that do not are left exactly as they are.
+   Everything is in a cascade layer, so any rule of the page's own wins. The
+   reference is "Shared styles" in documentation.md. */
+
+@layer doppler {
+    *, ::before, ::after { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    html { -webkit-text-size-adjust: 100%; }
+    body { margin: 0; padding: 12px; background: #1e1f22; color: #dbdee1; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    h1 { margin: 0; color: #fff; font-size: 20px; }
+    h2, h3, label, legend { margin: 0; color: #b5bac1; font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
+    p { margin: 0; }
+    a { color: #a5b4fc; }
+    img { max-width: 100%; }
+    :focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
+
+    /* Layout */
+    .card { background: #2b2d31; border: 1px solid #3f4147; border-radius: 8px; padding: 16px; margin-bottom: 12px; }
+    .bar, .head, .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .bar, .head { justify-content: space-between; }
+    .bar { margin-bottom: 12px; }
+    .head { padding-bottom: 8px; margin-bottom: 12px; border-bottom: 1px solid #3f4147; }
+    .columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 12px; align-items: start; }
+    .tabs { display: flex; gap: 4px; max-width: 100%; padding: 4px; overflow-x: auto; background: #2b2d31; border: 1px solid #3f4147; border-radius: 6px; }
+
+    /* Buttons */
+    button, .button {
+        display: inline-flex; align-items: center; justify-content: center; min-height: 36px; padding: 7px 12px;
+        background: #1e1f22; color: #dbdee1; border: 1px solid #3f4147; border-radius: 6px;
+        font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; transition: background .15s;
+    }
+    button:hover, .button:hover { background: #35373c; }
+    button:active, .button:active { transform: translateY(1px); }
+    button.primary, .button.primary { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+    button.primary:hover, .button.primary:hover { background: #4338ca; }
+    button.danger, .button.danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+    button.danger:hover, .button.danger:hover { background: #991b1b; }
+    .tabs button { flex: none; background: transparent; border-color: transparent; }
+    .tabs button:hover { background: #35373c; }
+    .tabs [aria-selected="true"] { background: #4f46e5; color: #fff; }
+    button:disabled, select:disabled, input:disabled, textarea:disabled { opacity: .5; cursor: default; }
+
+    /* Forms */
+    .field { margin-bottom: 14px; }
+    .field > label { display: block; margin-bottom: 4px; }
+    input, select, textarea { width: 100%; min-width: 0; min-height: 36px; padding: 8px; background: #1e1f22; color: #fff; border: 1px solid #3f4147; border-radius: 6px; font: inherit; }
+    input:focus, select:focus, textarea:focus { border-color: #818cf8; }
+    textarea { min-height: 90px; resize: vertical; }
+    input[type="color"] { width: 56px; padding: 3px; }
+    input[type="range"] { padding: 0; border: 0; background: transparent; accent-color: #818cf8; }
+    input[type="checkbox"], input[type="radio"] { flex: none; width: 20px; height: 20px; min-height: 0; margin: 0; accent-color: #818cf8; cursor: pointer; }
+    label.check { display: flex; gap: 10px; align-items: center; color: #dbdee1; font-size: inherit; font-weight: 500; letter-spacing: 0; text-transform: none; cursor: pointer; }
+    fieldset { min-width: 0; margin: 0 0 14px; padding: 12px; border: 1px solid #3f4147; border-radius: 6px; }
+    .hint { margin-top: 4px; color: #a3a8b0; font-size: 12px; }
+
+    /* Tables */
+    .table { max-width: 100%; margin-bottom: 12px; overflow-x: auto; border: 1px solid #3f4147; border-radius: 8px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { padding: 10px 12px; text-align: left; vertical-align: middle; }
+    th { background: #232428; color: #b5bac1; font-size: 12px; white-space: nowrap; }
+    tbody tr { border-top: 1px solid #3f4147; }
+    tbody tr:hover { background: #313338; }
+
+    /* Status */
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; background: #3f4147; color: #dbdee1; font-size: 12px; font-weight: 700; }
+    .badge.good { background: #14532d; color: #bbf7d0; }
+    .badge.warning { background: #78350f; color: #fde68a; }
+    .badge.error { background: #7f1d1d; color: #fecaca; }
+    .notice { padding: 10px 12px; margin-bottom: 12px; border-left: 3px solid #818cf8; background: #232428; border-radius: 4px; overflow-wrap: anywhere; }
+    .notice.good { border-color: #4ade80; }
+    .notice.warning { border-color: #fbbf24; }
+    .notice.error { border-color: #f87171; }
+    .empty { padding: 24px 12px; color: #a3a8b0; text-align: center; }
+
+    @media (max-width: 700px) {
+        /* Phones zoom in on a field whose text is smaller than 16px. */
+        input, select, textarea { min-height: 44px; font-size: 16px; }
+        button, .button { min-height: 44px; }
+        .actions > button, .actions > .button { flex: 1 1 auto; }
+        label.check { min-height: 44px; }
+
+        /* table.stack turns each row into a block, labelled by data-label. */
+        table.stack thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+        table.stack, table.stack tbody, table.stack tr, table.stack td { display: block; }
+        table.stack tr { padding: 8px 0; }
+        table.stack td { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 6px 12px; overflow-wrap: anywhere; }
+        table.stack td[data-label]::before { content: attr(data-label); flex: none; color: #a3a8b0; font-size: 12px; font-weight: 700; }
+    }
+}

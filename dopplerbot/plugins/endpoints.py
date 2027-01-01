@@ -16,12 +16,18 @@ import logging
 import re
 from typing import Awaitable, Callable
 
+from dopplerbot.instances import dashboard_path
+
 log = logging.getLogger("plugins.endpoints")
 
 Handler = Callable[..., Awaitable]
 
 # (plugin_id, METHOD, /path) -> handler
 _REGISTRY: dict[tuple[str, str, str], Handler] = {}
+
+# (plugin_id, /path) -> handler, for what a public page may read. Kept apart so
+# that an endpoint made for signed-in staff can never be reached without a login.
+_PUBLIC: dict[tuple[str, str], Handler] = {}
 
 ALLOWED_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE"}
 _PATH_PATTERN = re.compile(r"^/[A-Za-z0-9._~\-/]*$")
@@ -55,14 +61,25 @@ def register(plugin_id: str, method: str, path: str, handler: Handler) -> str:
 
     _REGISTRY[key] = handler
     log.info("Plugin %r registered %s %s", plugin_id, method, path)
-    return f"/api/plugin/{plugin_id}{path}"
+    return f"{dashboard_path()}/api/plugin/{plugin_id}{path}"
+
+
+def register_public(plugin_id: str, path: str, handler: Handler) -> None:
+    _, path = normalise("GET", path)
+    if (plugin_id, path) in _PUBLIC:
+        raise EndpointError(f"{plugin_id!r} already declares public {path}.")
+    _PUBLIC[plugin_id, path] = handler
+    log.info("Plugin %r registered public GET %s", plugin_id, path)
 
 
 def unregister_plugin(plugin_id: str) -> int:
-    doomed = [k for k in _REGISTRY if k[0] == plugin_id]
-    for key in doomed:
-        del _REGISTRY[key]
-    return len(doomed)
+    removed = 0
+    for registry in (_REGISTRY, _PUBLIC):
+        doomed = [k for k in registry if k[0] == plugin_id]
+        for key in doomed:
+            del registry[key]
+        removed += len(doomed)
+    return removed
 
 
 def lookup(plugin_id: str, method: str, path: str) -> Handler | None:
@@ -73,9 +90,17 @@ def lookup(plugin_id: str, method: str, path: str) -> Handler | None:
     return _REGISTRY.get((plugin_id, method, path))
 
 
+def lookup_public(plugin_id: str, path: str) -> Handler | None:
+    try:
+        _, path = normalise("GET", path)
+    except EndpointError:
+        return None
+    return _PUBLIC.get((plugin_id, path))
+
+
 def declared() -> list[dict]:
     """For the dashboard, so a plugin's own page knows what it may call."""
     return [
-        {"plugin": pid, "method": m, "path": p, "url": f"/api/plugin/{pid}{p}"}
+        {"plugin": pid, "method": m, "path": p, "url": f"{dashboard_path()}/api/plugin/{pid}{p}"}
         for (pid, m, p) in sorted(_REGISTRY)
     ]

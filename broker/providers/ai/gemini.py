@@ -33,7 +33,10 @@ async def list_models(api_key: str) -> list[str]:
         raise ValueError("Gemini API key is not configured.")
 
     async with httpx.AsyncClient(timeout=20.0) as client:
-        response = await client.get(GEMINI_MODELS_URL, params={"key": api_key, "pageSize": 200})
+        response = await client.get(
+            # In a header, because the address ends up in logs and error messages.
+            GEMINI_MODELS_URL, params={"pageSize": 200}, headers={"x-goog-api-key": api_key}
+        )
         response.raise_for_status()
         data = response.json()
 

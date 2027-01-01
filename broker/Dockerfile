@@ -1,3 +1,5 @@
+# Keep the Python version the same as in ../Dockerfile, which runs the packages
+# installed here.
 FROM python:3.11-slim
 
 WORKDIR /srv

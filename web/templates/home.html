@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ t.home.title }} — Doppler</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="{{ static_url('feedback.css') }}">
+    <link rel="stylesheet" href="{{ static_url('style.css') }}">
+</head>
+
+<body data-role="{{ role }}" class="bg-[#1e1f22] text-gray-200 min-h-screen font-sans">
+
+    <nav class="bg-[#2b2d31] border-b border-[#3f4147] px-4 sm:px-6 py-3 mb-6 sm:mb-8 flex items-center justify-between gap-4 shadow-md">
+        <div class="flex items-baseline gap-2">
+            <span class="text-xl font-bold text-white">Doppler</span>
+            <span class="text-xs text-gray-400">{{ version }}</span>
+        </div>
+
+        {% if logged_in_username %}
+        <div class="flex items-center gap-3 min-w-0">
+            {% if logged_in_avatar %}
+            <img src="{{ logged_in_avatar }}" alt="" class="w-8 h-8 rounded-full border border-[#3f4147]">
+            {% endif %}
+            <span class="text-sm font-semibold text-gray-200 truncate">{{ logged_in_username }}</span>
+            <a href="/auth/logout"
+                class="shrink-0 py-3 text-xs font-semibold text-gray-400 hover:text-red-400 transition">{{ t.main.logout }}</a>
+        </div>
+        {% endif %}
+    </nav>
+
+    <main class="max-w-6xl mx-auto px-4 sm:px-6 pb-12 space-y-6">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+                <h1 class="text-xl font-bold text-white">{{ t.home.title }}</h1>
+                <p class="text-xs text-gray-400 mt-1">{{ t.home.description }}</p>
+            </div>
+            {% if role == 'owner' %}
+            <div class="flex flex-wrap items-center gap-2">
+                <a href="/staff"
+                    class="btn inline-flex items-center gap-2 bg-[#2b2d31] hover:bg-[#35373c] border border-[#3f4147] text-gray-200 font-semibold px-4 py-2 rounded transition text-sm">{{ t.staff.title }}
+                    <span id="staffWaiting" hidden class="bg-amber-500/20 text-amber-300 text-xs rounded-full px-2 py-0.5"></span></a>
+                <a href="/history"
+                    class="btn inline-flex items-center bg-[#2b2d31] hover:bg-[#35373c] border border-[#3f4147] text-gray-200 font-semibold px-4 py-2 rounded transition text-sm">{{ t.history.title }}</a>
+                <button type="button" id="openAdd"
+                    class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-2 rounded transition shadow-md text-sm">
+                    {{ t.home.add }}
+                </button>
+            </div>
+            {% endif %}
+        </div>
+
+        <p id="homeError" role="alert"
+            class="hidden text-xs text-red-400 bg-red-500/10 border border-red-500/30 rounded p-3"></p>
+
+        <div id="botGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            <p class="text-xs text-gray-400">{{ t.home.loading }}</p>
+        </div>
+    </main>
+
+    <!-- A <dialog> brings its own focus trap, Escape handling and backdrop. -->
+    <dialog id="addDialog" aria-labelledby="addTitle"
+        class="bg-[#2b2d31] text-gray-200 border border-[#3f4147] rounded-lg shadow-lg p-4 sm:p-6 m-auto w-[calc(100vw-2rem)] max-w-lg backdrop:bg-black/60">
+
+        <form id="addForm" class="space-y-5">
+            <h2 id="addTitle" class="text-lg font-bold text-white">{{ t.home.add_title }}</h2>
+
+            <ol class="list-decimal list-outside pl-5 space-y-2 text-sm text-gray-300">
+                <li>{{ t.home.add_portal }}
+                    <a href="{{ portal_url }}" target="_blank" rel="noopener noreferrer"
+                        class="text-indigo-400 hover:text-indigo-300 hover:underline font-semibold whitespace-nowrap">Developer Portal ↗</a>
+                </li>
+                <li>{{ t.home.add_intents }}</li>
+                <li>{{ t.home.add_token }}</li>
+            </ol>
+
+            <div>
+                <label for="addToken" class="block text-xs font-bold text-gray-400 uppercase mb-1.5">{{ t.home.token }}</label>
+                <input type="password" id="addToken" autocomplete="off" required aria-describedby="addError"
+                    class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white font-mono text-sm focus:outline-none focus:border-indigo-500 transition">
+                <p id="addError" role="alert" class="hidden text-xs text-red-400 mt-2"></p>
+            </div>
+
+            <div class="flex justify-end gap-2">
+                <button type="button" data-close
+                    class="text-gray-300 hover:bg-[#35373c] font-semibold px-4 py-2 rounded transition text-sm">{{ t.home.cancel }}</button>
+                <button type="submit" id="addSubmit"
+                    class="bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white font-bold px-4 py-2 rounded transition text-sm">{{ t.home.add }}</button>
+            </div>
+        </form>
+
+        <div id="addDone" class="hidden space-y-5">
+            <h2 id="addDoneTitle" tabindex="-1" class="text-lg font-bold text-white focus:outline-none"></h2>
+            <p id="addIntents"
+                class="hidden text-xs text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded p-3 leading-relaxed"></p>
+            <p class="text-sm text-gray-300">{{ t.home.invite_hint }}</p>
+            <div class="flex justify-end gap-2">
+                <button type="button" data-close
+                    class="text-gray-300 hover:bg-[#35373c] font-semibold px-4 py-2 rounded transition text-sm">{{ t.home.done }}</button>
+                <a id="addInvite" href="#" target="_blank" rel="noopener noreferrer"
+                    class="btn inline-flex items-center bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-2 rounded transition text-sm">{{ t.home.invite }} ↗</a>
+            </div>
+        </div>
+    </dialog>
+
+    <script src="{{ static_url('feedback.js') }}"></script>
+    <script src="{{ static_url('common.js') }}"></script>
+    <script src="{{ static_url('home.js') }}"></script>
+</body>
+
+</html>

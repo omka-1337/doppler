@@ -20,15 +20,16 @@ import hashlib
 import json
 import logging
 import os
+import re
 import socket
 from pathlib import Path
 
 import docker
 from aiohttp import web
 
-from broker import secret_store, sources
+from broker import access, packages, secret_store, sources
 from broker.providers import ai as ai_providers
-from dopplerbot.plugins.manifest import PluginManifestError, load_manifest
+from dopplerbot.plugins.manifest import PluginManifestError, load_manifest, sidecar_name
 
 logging.basicConfig(
     level=logging.INFO,
@@ -64,6 +65,10 @@ def host_path_for(plugin_dir: Path) -> str:
 LABEL_MANAGED = "doppler.managed"
 LABEL_PLUGIN = "doppler.plugin"
 LABEL_SERVICE = "doppler.service"
+# Which bot a container belongs to. Containers from before there could be more
+# than one carry no such label, and are the main bot's.
+LABEL_BOT = "doppler.bot"
+MAIN_BOT_ID = "main"
 # Fingerprint of the spec a container was created from, so an unchanged
 # service can be left running instead of bounced on every plugin reload.
 LABEL_SPEC = "doppler.spec"
@@ -71,8 +76,18 @@ LABEL_SPEC = "doppler.spec"
 client = docker.from_env()
 
 
-def container_name(plugin_id: str, service_name: str) -> str:
-    return f"doppler_plg_{plugin_id}_{service_name}"
+# Ends up in a container name and comes from the bot, which is not trusted.
+_BOT_ID_PATTERN = re.compile(r"^(main|[0-9]{15,22})$")
+
+
+def requested_bot(data: dict) -> str:
+    bot_id = data.get("bot") or MAIN_BOT_ID
+    if not isinstance(bot_id, str) or not _BOT_ID_PATTERN.match(bot_id):
+        raise web.HTTPBadRequest(
+            text=json.dumps({"status": "error", "message": "Invalid bot id"}),
+            content_type="application/json",
+        )
+    return bot_id
 
 
 def spec_fingerprint(spec, environment: dict) -> str:
@@ -151,17 +166,25 @@ def build_mounts(manifest, spec) -> dict:
     return volumes
 
 
-def find_managed(plugin_id: str | None = None, service_name: str | None = None) -> list:
-    """Containers this broker owns. Never touches anything it did not create."""
+def find_managed(
+    plugin_id: str | None = None, service_name: str | None = None, bot_id: str | None = None
+) -> list:
+    """Containers this broker owns. Never touches anything it did not create.
+
+    Without a bot_id, those of every bot.
+    """
     filters = {"label": [f"{LABEL_MANAGED}=true"]}
     if plugin_id:
         filters["label"].append(f"{LABEL_PLUGIN}={plugin_id}")
     if service_name:
         filters["label"].append(f"{LABEL_SERVICE}={service_name}")
-    return client.containers.list(all=True, filters=filters)
+    found = client.containers.list(all=True, filters=filters)
+    if bot_id is None:
+        return found
+    return [c for c in found if c.labels.get(LABEL_BOT, MAIN_BOT_ID) == bot_id]
 
 
-def _start(plugin_id: str, service_name: str, env_overrides: dict) -> dict:
+def _start(plugin_id: str, service_name: str, env_overrides: dict, bot_id: str) -> dict:
     manifests = discover_manifests()
     manifest = manifests.get(plugin_id)
     if manifest is None:
@@ -192,12 +215,12 @@ def _start(plugin_id: str, service_name: str, env_overrides: dict) -> dict:
     for env_name in spec.env_from_settings:
         environment[env_name] = str(env_overrides.get(env_name, ""))
 
-    name = container_name(plugin_id, service_name)
+    name = sidecar_name(plugin_id, service_name, bot_id)
     fingerprint = spec_fingerprint(spec, environment)
 
     # A container already running from exactly this spec is left alone, so
     # reloading a plugin does not bounce a service that takes time to come back.
-    for existing in find_managed(plugin_id, service_name):
+    for existing in find_managed(plugin_id, service_name, bot_id):
         if existing.status == "running" and existing.labels.get(LABEL_SPEC) == fingerprint:
             log.info("%s is already running from the current spec; reusing it.", name)
             return {
@@ -237,6 +260,7 @@ def _start(plugin_id: str, service_name: str, env_overrides: dict) -> dict:
             LABEL_MANAGED: "true",
             LABEL_PLUGIN: plugin_id,
             LABEL_SERVICE: service_name,
+            LABEL_BOT: bot_id,
             LABEL_SPEC: fingerprint,
         },
     )
@@ -252,9 +276,9 @@ def _start(plugin_id: str, service_name: str, env_overrides: dict) -> dict:
     }
 
 
-def _stop(plugin_id: str, service_name: str | None) -> list[str]:
+def _stop(plugin_id: str | None, service_name: str | None, bot_id: str | None) -> list[str]:
     stopped = []
-    for container in find_managed(plugin_id, service_name):
+    for container in find_managed(plugin_id, service_name, bot_id):
         container.remove(force=True)
         stopped.append(container.name)
         log.info("Stopped and removed %s.", container.name)
@@ -268,6 +292,7 @@ def _list() -> list[dict]:
             "name": container.name,
             "plugin": container.labels.get(LABEL_PLUGIN),
             "service": container.labels.get(LABEL_SERVICE),
+            "bot": container.labels.get(LABEL_BOT, MAIN_BOT_ID),
             "status": container.status,
             "image": container.image.tags[0] if container.image.tags else container.image.id[:19],
         })
@@ -291,12 +316,13 @@ async def handle_start(request):
     plugin_id = data.get("plugin")
     service_name = data.get("service")
     env = data.get("env") or {}
+    bot_id = requested_bot(data)
 
     if not plugin_id or not service_name:
         return web.json_response({"status": "error", "message": "plugin and service are required"}, status=400)
 
     try:
-        result = await asyncio.to_thread(_start, plugin_id, service_name, env)
+        result = await asyncio.to_thread(_start, plugin_id, service_name, env, bot_id)
     except LookupError as e:
         return web.json_response({"status": "error", "message": str(e)}, status=404)
     except PermissionError as e:
@@ -312,14 +338,27 @@ async def handle_stop(request):
     data = await request.json()
     plugin_id = data.get("plugin")
     service_name = data.get("service")
+    bot_id = requested_bot(data)
 
     if not plugin_id:
         return web.json_response({"status": "error", "message": "plugin is required"}, status=400)
 
     try:
-        stopped = await asyncio.to_thread(_stop, plugin_id, service_name)
+        stopped = await asyncio.to_thread(_stop, plugin_id, service_name, bot_id)
     except Exception as e:
         log.exception("Failed to stop %s/%s", plugin_id, service_name)
+        return web.json_response({"status": "error", "message": str(e)}, status=500)
+
+    return web.json_response({"status": "ok", "stopped": stopped})
+
+
+async def handle_stop_bot(request):
+    """Every sidecar of one bot, for when that bot is stopped or removed."""
+    bot_id = requested_bot(await request.json())
+    try:
+        stopped = await asyncio.to_thread(_stop, None, None, bot_id)
+    except Exception as e:
+        log.exception("Failed to stop the services of bot %s", bot_id)
         return web.json_response({"status": "error", "message": str(e)}, status=500)
 
     return web.json_response({"status": "ok", "stopped": stopped})
@@ -397,34 +436,7 @@ async def handle_remove_source(request):
 
 
 async def handle_catalog(request):
-    """Everything on offer, across every configured source."""
-    installed = sources.load_installed()
-    entries = []
-    errors = {}
-
-    for source in sources.load_sources():
-        try:
-            catalog = await sources.fetch_catalog(source)
-        except sources.SourceError as e:
-            errors[source["name"]] = str(e)
-            continue
-
-        for plugin in catalog.get("plugins", []):
-            plugin_id = plugin.get("id")
-            if not plugin_id:
-                continue
-            record = installed.get(plugin_id)
-            entries.append({
-                **plugin,
-                "source": source["name"],
-                "source_label": source.get("label", source["name"]),
-                "trusted": bool(source.get("trusted")),
-                "installed": record is not None,
-                "installed_version": record["version"] if record else None,
-                # Only meaningful when installed from a different source.
-                "installed_from": record["source"] if record else None,
-            })
-
+    entries, errors = await sources.catalog(cached=request.query.get("cached") == "1")
     return web.json_response({"status": "ok", "plugins": entries, "errors": errors})
 
 
@@ -453,9 +465,10 @@ async def handle_uninstall(request):
     data = await request.json()
     plugin_id = data.get("plugin")
 
-    # Its containers go with it; leaving them running would orphan them.
+    # Its containers go with it, for every bot: the files are shared, and
+    # leaving any running would orphan them.
     try:
-        await asyncio.to_thread(_stop, plugin_id, None)
+        await asyncio.to_thread(_stop, plugin_id, None, None)
     except Exception:
         log.exception("Failed to stop services for %s during uninstall", plugin_id)
 
@@ -464,7 +477,39 @@ async def handle_uninstall(request):
     except sources.SourceError as e:
         return web.json_response({"status": "error", "message": str(e)}, status=404)
 
+    await packages.remove(plugin_id)
+
     return web.json_response({"status": "ok"})
+
+
+# ---------------------------------------------------------------------
+# Python packages. Two steps, so that what gets installed is exactly what the
+# operator was shown.
+
+async def _packages(work) -> web.Response:
+    try:
+        return web.json_response({"status": "ok", **await work})
+    except packages.PackageError as e:
+        return web.json_response({"status": "error", "message": str(e)}, status=400)
+    except Exception as e:
+        log.exception("Failed to handle Python packages")
+        return web.json_response({"status": "error", "message": f"{type(e).__name__}: {e}"}, status=500)
+
+
+async def handle_plan_packages(request):
+    data = await request.json()
+    manifest = (await asyncio.to_thread(discover_manifests)).get(data.get("plugin"))
+    if manifest is None:
+        return web.json_response({"status": "error", "message": "This plugin is not installed."}, status=404)
+    return await _packages(packages.plan(manifest, data.get("core") or {}))
+
+
+async def handle_approve_packages(request):
+    data = await request.json()
+    manifest = (await asyncio.to_thread(discover_manifests)).get(data.get("plugin"))
+    if manifest is None:
+        return web.json_response({"status": "error", "message": "This plugin is not installed."}, status=404)
+    return await _packages(packages.approve(manifest, data.get("fingerprint")))
 
 
 # ---------------------------------------------------------------------
@@ -492,6 +537,11 @@ async def handle_set_provider(request):
     return web.json_response({"status": "ok", "providers": secret_store.describe()})
 
 
+def _error_text(error: Exception, api_key: str) -> str:
+    """What went wrong, for the caller, who may be a plugin: never with the key."""
+    return str(error).replace(api_key.strip() or api_key, "[key]")
+
+
 async def handle_ai_complete(request):
     data = await request.json()
     system_prompt = data.get("system_prompt", "")
@@ -514,9 +564,10 @@ async def handle_ai_complete(request):
     try:
         text = await provider.generate_reply(system_prompt, prompt, api_key, model)
     except Exception as e:
-        log.error("%s request failed: %s", provider_name, e)
+        reason = _error_text(e, api_key)
+        log.error("%s request failed: %s", provider_name, reason)
         return web.json_response(
-            {"status": "error", "message": f"{provider_name} request failed: {e}"}, status=502
+            {"status": "error", "message": f"{provider_name} request failed: {reason}"}, status=502
         )
 
     return web.json_response({"status": "ok", "text": text or ""})
@@ -546,9 +597,10 @@ async def handle_ai_models(request):
     try:
         models = await provider.list_models(api_key)
     except Exception as e:
-        log.error("Could not list %s models: %s", provider_name, e)
+        reason = _error_text(e, api_key)
+        log.error("Could not list %s models: %s", provider_name, reason)
         return web.json_response(
-            {"status": "error", "message": f"{provider_name} would not list its models: {e}"},
+            {"status": "error", "message": f"{provider_name} would not list its models: {reason}"},
             status=502,
         )
 
@@ -561,12 +613,13 @@ async def handle_ai_models(request):
     })
 
 
-def make_app():
-    app = web.Application()
+def make_app(token: str):
+    app = web.Application(middlewares=[access.only_dashboard(token)])
     app.router.add_get("/health", handle_health)
     app.router.add_get("/services", handle_list)
     app.router.add_post("/services/start", handle_start)
     app.router.add_post("/services/stop", handle_stop)
+    app.router.add_post("/services/stop-bot", handle_stop_bot)
     app.router.add_get("/sources", handle_sources)
     app.router.add_post("/sources/add", handle_add_source)
     app.router.add_post("/sources/trust", handle_trust_source)
@@ -574,6 +627,8 @@ def make_app():
     app.router.add_get("/catalog", handle_catalog)
     app.router.add_post("/plugins/install", handle_install)
     app.router.add_post("/plugins/uninstall", handle_uninstall)
+    app.router.add_post("/packages/plan", handle_plan_packages)
+    app.router.add_post("/packages/approve", handle_approve_packages)
     app.router.add_get("/providers", handle_providers)
     app.router.add_post("/providers", handle_set_provider)
     app.router.add_post("/ai/complete", handle_ai_complete)
@@ -584,4 +639,4 @@ def make_app():
 if __name__ == "__main__":
     secret_store.import_from_env()
     log.info("Service broker starting on port 8002 (network=%s)", own_network())
-    web.run_app(make_app(), host="0.0.0.0", port=8002, access_log=None)
+    web.run_app(make_app(access.create_token()), host="0.0.0.0", port=8002, access_log=None)

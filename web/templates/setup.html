@@ -27,7 +27,7 @@
             </label>
             <div class="flex gap-2">
                 <input type="password" id="token" autocomplete="off" placeholder="Paste the bot token..."
-                    class="flex-1 bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white font-mono text-sm focus:outline-none focus:border-indigo-500 transition">
+                    class="flex-1 min-w-0 bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white font-mono text-sm focus:outline-none focus:border-indigo-500 transition">
                 <button type="button" id="checkToken" onclick="checkToken()"
                     class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-4 rounded-lg transition text-xs shrink-0">
                     Check
@@ -45,7 +45,7 @@
             </label>
             <div class="flex gap-2">
                 <input type="password" id="secret" autocomplete="off" placeholder="Paste the client secret..." disabled
-                    class="flex-1 bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white font-mono text-sm focus:outline-none focus:border-indigo-500 transition disabled:opacity-40">
+                    class="flex-1 min-w-0 bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white font-mono text-sm focus:outline-none focus:border-indigo-500 transition disabled:opacity-40">
                 <button type="button" id="checkSecret" onclick="checkSecret()" disabled
                     class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-4 rounded-lg transition text-xs shrink-0 disabled:opacity-40">
                     Check
@@ -64,7 +64,7 @@
             </p>
             <div class="flex gap-2">
                 <input type="text" id="redirectUri" value="{{ redirect_uri }}" readonly
-                    class="flex-1 bg-[#2b2d31] border border-[#3f4147] rounded p-2 text-indigo-300 font-mono text-xs focus:outline-none">
+                    class="flex-1 min-w-0 bg-[#2b2d31] border border-[#3f4147] rounded p-2 text-indigo-300 font-mono text-xs focus:outline-none">
                 <button type="button" id="copyBtn" onclick="copyRedirectUri()"
                     class="bg-[#2b2d31] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-3 rounded transition text-xs shrink-0">
                     Copy

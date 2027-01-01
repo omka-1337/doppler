@@ -7,7 +7,7 @@ serves. Keeping it in one module means the answer cannot drift between them.
 from datetime import datetime
 from pathlib import Path
 
-LOG_DIR = Path(__file__).resolve().parent.parent / "logs"
+from dopplerbot.instances import CURRENT_BOT_ID, log_dir
 
 # Timestamped so a restart never overwrites the previous run's log, and so that
 # sorting by name is the same as sorting by time.
@@ -18,14 +18,18 @@ _PATTERN = "doppler-*.log"
 MAX_LOG_FILES = 25
 
 
-def all_logs() -> list[Path]:
-    """Every log file, newest first."""
-    return sorted(LOG_DIR.glob(_PATTERN), reverse=True)
+def all_logs(bot_id: str = CURRENT_BOT_ID) -> list[Path]:
+    """Every log file of one bot, newest first.
+
+    Not links: plugins can write here, and the dashboard would follow one to a
+    file that only the dashboard can read, such as .env.
+    """
+    return sorted((p for p in log_dir(bot_id).glob(_PATTERN) if not p.is_symlink()), reverse=True)
 
 
-def current_log() -> Path | None:
+def current_log(bot_id: str = CURRENT_BOT_ID) -> Path | None:
     """The run that is being written now, or the most recent one."""
-    logs = all_logs()
+    logs = all_logs(bot_id)
     return logs[0] if logs else None
 
 
@@ -44,9 +48,10 @@ def prune(keep: int = MAX_LOG_FILES) -> list[Path]:
 
 def start_new_log(now: datetime | None = None) -> Path:
     """Open a file for this run and drop the oldest once there are too many."""
-    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    directory = log_dir()
+    directory.mkdir(parents=True, exist_ok=True)
     stamp = (now or datetime.now()).strftime(_STAMP)
-    path = LOG_DIR / f"doppler-{stamp}.log"
+    path = directory / f"doppler-{stamp}.log"
     # Appending rather than truncating: two starts inside the same second would
     # otherwise lose the first one's lines.
     path.touch(exist_ok=True)

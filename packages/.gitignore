@@ -1,0 +1,4 @@
+# Python packages approved for plugins, one folder per plugin.
+# The directory itself is tracked so the bind mount always has somewhere to land.
+*
+!.gitignore

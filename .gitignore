@@ -13,6 +13,8 @@ savedata
 
 # Written by the broker: which source each installed plugin came from.
 config/installed.json
+# And which Python packages were approved for it.
+config/packages.json
 secrets/*
 !secrets/README.md
 .pytest_cache

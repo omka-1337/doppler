@@ -13,8 +13,8 @@ ALICE, BOB, CAROL = 101, 202, 303
 @pytest.fixture(autouse=True)
 async def fresh_db(tmp_path, monkeypatch):
     """A database of its own for every test, and a lock for this test's loop."""
-    monkeypatch.setattr(database, "DB_PATH", tmp_path / "bot.db")
-    monkeypatch.setattr(database, "_db", None)
+    monkeypatch.setattr(database.instances, "savedata_dir", lambda *_: tmp_path)
+    monkeypatch.setattr(database, "_dbs", {})
     monkeypatch.setattr(database, "_db_lock", asyncio.Lock())
     yield
     await database.close_db()

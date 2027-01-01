@@ -1,0 +1,71 @@
+/* What feedback.js draws: a spinner on the control that was used, messages in
+   the corner, and the "are you sure?" dialog. Loaded by the dashboard, and put
+   into plugin pages that ask for the shared styles. */
+
+.dui-busy { cursor: progress; }
+.dui-busy::before {
+    content: ""; display: inline-block; flex: none; box-sizing: border-box;
+    width: 1em; height: 1em; margin-right: .5em; vertical-align: -.125em;
+    border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%;
+    animation: dui-spin .7s linear infinite;
+}
+input.dui-busy::before { display: none; }
+input[type="checkbox"].dui-busy { animation: dui-pulse 1s ease-in-out infinite; }
+[data-dui-locked] { opacity: .6; pointer-events: none; }
+@keyframes dui-spin { to { transform: rotate(360deg); } }
+@keyframes dui-pulse { 50% { opacity: .35; } }
+
+.dui-toasts {
+    position: fixed; z-index: 60; right: 16px; bottom: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    width: min(380px, calc(100vw - 32px));
+    display: flex; flex-direction: column; gap: 8px; pointer-events: none;
+}
+.dui-toast {
+    display: flex; align-items: flex-start; gap: 8px; padding: 4px 4px 4px 14px;
+    background: #2b2d31; color: #dbdee1; border: 1px solid #3f4147; border-radius: 8px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / .45); font: 500 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+    pointer-events: auto; animation: dui-in .15s ease-out;
+}
+.dui-toast p { flex: 1; min-width: 0; margin: 0; padding: 8px 0; max-height: 40vh; overflow-y: auto; overflow-wrap: anywhere; white-space: pre-line; }
+.dui-toast.success { border-color: #4ade80; }
+.dui-toast.success p { color: #86efac; }
+.dui-toast.error { border-color: #f87171; }
+.dui-toast.error p { color: #fca5a5; }
+.dui-toasts .dui-toast button {
+    flex: none; width: 36px; height: 36px; padding: 0; background: transparent; color: #a3a8b0;
+    border: 0; border-radius: 6px; font-size: 18px; line-height: 1; cursor: pointer;
+}
+.dui-toasts .dui-toast button:hover { background: #35373c; color: #fff; }
+@keyframes dui-in { from { opacity: 0; transform: translateY(8px); } }
+
+dialog.dui-dialog {
+    box-sizing: border-box; width: min(440px, calc(100vw - 32px)); max-height: calc(100vh - 32px);
+    margin: auto; padding: 20px; overflow-y: auto;
+    background: #2b2d31; color: #dbdee1; border: 1px solid #3f4147; border-radius: 10px;
+    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+dialog.dui-dialog::backdrop { background: rgb(0 0 0 / .6); }
+.dui-dialog h2 { margin: 0 0 8px; color: #fff; font-size: 17px; font-weight: 700; letter-spacing: 0; text-transform: none; overflow-wrap: anywhere; }
+.dui-dialog p { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.dui-dialog .dui-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.dui-dialog .dui-actions button {
+    min-height: 40px; padding: 8px 16px; background: transparent; color: #dbdee1;
+    border: 1px solid #3f4147; border-radius: 6px; font: inherit; font-weight: 600; cursor: pointer;
+}
+.dui-dialog .dui-actions button:hover { background: #35373c; }
+.dui-dialog .dui-actions .primary { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.dui-dialog .dui-actions .primary:hover { background: #4338ca; }
+.dui-dialog .dui-actions .danger { background: #b91c1c; border-color: #b91c1c; color: #fff; }
+.dui-dialog .dui-actions .danger:hover { background: #991b1b; }
+
+.dui-toast button:focus-visible, .dui-dialog button:focus-visible { outline: 2px solid #a5b4fc; outline-offset: 2px; }
+
+@media (max-width: 480px) {
+    .dui-dialog .dui-actions { flex-direction: column-reverse; }
+    .dui-dialog .dui-actions button { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .dui-toast { animation: none; }
+    .dui-busy::before { animation-duration: 2s; }
+}

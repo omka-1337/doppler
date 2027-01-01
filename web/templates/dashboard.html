@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="uk">
+<html lang="en">
 
 <head>
     <meta charset="UTF-8">
@@ -9,82 +9,102 @@
     <!-- Tailwind CSS CDN -->
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Custom Stylesheet -->
-    <link rel="stylesheet" href="static/style.css">
+    <link rel="stylesheet" href="{{ static_url('feedback.css') }}">
+    <link rel="stylesheet" href="{{ static_url('style.css') }}">
 </head>
 
-<body class="bg-[#1e1f22] text-gray-200 min-h-screen font-sans">
+{% set is_owner = role == 'owner' %}
+<body data-bot-id="{{ bot_id }}" data-role="{{ role }}" data-user-id="{{ logged_in_id }}" data-user-name="{{ logged_in_username }}" class="bg-[#1e1f22] text-gray-200 min-h-screen font-sans">
 
-    <!-- NAVBAR -->
-    <nav class="bg-[#2b2d31] border-b border-[#3f4147] px-6 py-3 mb-6 flex items-center gap-4 shadow-md">
-        <div class="flex-1 min-w-0 flex items-center gap-3">
-            <!-- Dynamic bot avatar -->
-            {% if bot.avatar_url %}
-            <img src="{{ bot.avatar_url }}" alt="Bot Avatar" class="w-8 h-8 rounded-full border border-indigo-500">
-            {% else %}
-            <div
-                class="w-8 h-8 rounded-full bg-indigo-600 flex items-center justify-center font-bold text-white text-sm">
-                {{ bot.username[0] }}
+    {% macro avatar(url, name, colour) %}
+    {% if url %}
+    <img src="{{ url }}" alt="" class="w-9 h-9 rounded-full shrink-0">
+    {% else %}
+    <div aria-hidden="true" class="w-9 h-9 rounded-full shrink-0 {{ colour }} flex items-center justify-center font-bold text-white text-sm">
+        {{ (name or '?')[0]|upper }}
+    </div>
+    {% endif %}
+    {% endmacro %}
+
+    {% macro nav_link(tab, label) %}
+    {% set icon, _, text = label.partition(' ') %}
+    <a href="#{{ tab }}" data-tab="{{ tab }}" class="nav-link">
+        <span class="nav-icon" aria-hidden="true">{{ icon }}</span><span>{{ text }}</span>
+    </a>
+    {% endmacro %}
+
+    <!-- On a phone the sidebar is a drawer, opened from this bar. -->
+    <header class="topbar">
+        <button type="button" id="navOpen" aria-label="{{ t.nav.open }}" aria-controls="sidebar" aria-expanded="false"
+            class="w-11 h-11 shrink-0 rounded text-xl text-gray-300 hover:bg-[#35373c] hover:text-white transition">☰</button>
+        <div class="min-w-0 leading-tight">
+            <p id="topbarTitle" class="font-bold text-white truncate">{{ t.main.dashboard }}</p>
+            <p data-bot-name class="text-xs text-gray-400 truncate">{{ bot.global_name }}</p>
+        </div>
+    </header>
+
+    <div class="shell">
+
+    <div class="nav-backdrop" id="navBackdrop"></div>
+    <aside class="sidebar" id="sidebar" aria-label="{{ t.nav.menu }}">
+        <div class="p-3 border-b border-[#3f4147] space-y-2">
+            <div class="flex items-center justify-between gap-2">
+                <a href="/" title="{{ t.home.back }}" class="nav-link !w-auto text-xs">← {{ t.home.nav }}</a>
+                <button type="button" id="navClose" aria-label="{{ t.nav.close }}"
+                    class="nav-close w-11 h-11 shrink-0 items-center justify-center rounded text-xl text-gray-300 hover:bg-[#35373c] hover:text-white transition">×</button>
             </div>
-            {% endif %}
-
-            <!-- Dynamic bot name -->
-            <span class="text-xl font-bold text-white truncate">{{ bot.global_name }}</span>
-            <span class="bg-indigo-600 text-xs text-white px-2 py-0.5 rounded font-medium"> {{ t.main.dashboard }}
-            </span>
+            <div class="flex items-center gap-2.5 px-3 pb-1">
+                <span id="navBotAvatar" class="shrink-0">{{ avatar(bot.avatar_url, bot.global_name or bot.username, 'bg-indigo-600') }}</span>
+                <span data-bot-name class="font-bold text-white min-w-0 break-words">{{ bot.global_name }}</span>
+            </div>
         </div>
 
-        <!-- NAV BAR SWITCH BUTTONS -->
-        <div class="flex gap-2 shrink-0">
-            <button onclick="switchTab('stats')" id="btn-stats"
-                class="tab-btn px-4 py-2 rounded text-sm font-semibold transition bg-indigo-600 text-white">
-                {{ t.tabs.stats }}
-            </button>
-            <button onclick="switchTab('plugins')" id="btn-plugins"
-                class="tab-btn px-4 py-2 rounded text-sm font-semibold transition text-gray-400 hover:bg-[#35373c]">
-                {{ t.tabs.plugins }}
-            </button>
-            <button onclick="switchTab('settings')" id="btn-settings"
-                class="tab-btn px-4 py-2 rounded text-sm font-semibold transition text-gray-400 hover:bg-[#35373c]">
-                {{ t.tabs.settings }}
-            </button>
+        <div id="serverPickerBox" hidden class="px-6 py-3 border-b border-[#3f4147]">
+            <label for="serverPicker" class="block text-[10px] font-bold text-gray-400 uppercase mb-1">{{ t.nav.server }}</label>
+            <select id="serverPicker" onchange="selectGuild(this.value)"
+                class="w-full min-h-[2.75rem] lg:min-h-0 bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white text-base lg:text-sm focus:outline-none focus:border-indigo-500 transition"></select>
         </div>
 
-        <div class="flex-1 min-w-0 flex justify-end">
+        <nav>
+            {{ nav_link('stats', t.tabs.stats) }}
+            {% if role != 'moderator' %}{{ nav_link('plugins', t.tabs.plugins) }}{% endif %}
+            {% if is_owner %}{{ nav_link('settings', t.tabs.settings) }}
+            <a href="/history?bot={{ bot_id }}" class="nav-link">
+                <span class="nav-icon" aria-hidden="true">🕘</span><span>{{ t.history.title }}</span>
+            </a>{% endif %}
+            <!-- Plugin pages, grouped by author; see PLUGIN PAGES in script.js. -->
+            <div id="pluginNav"></div>
+        </nav>
+
         {% if logged_in_username %}
-        <!-- Mirrors the bot's avatar-then-name on the left, so the two ends of
-             the bar match. Logout lives in the menu rather than sitting in the
-             bar as a permanently visible link. -->
-        <div class="relative">
-            <button type="button" onclick="toggleUserMenu(event)" id="userMenuButton"
-                class="flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-[#35373c] transition">
-                {% if logged_in_avatar %}
-                <img src="{{ logged_in_avatar }}" alt="" class="w-8 h-8 rounded-full border border-[#3f4147]">
-                {% else %}
-                <div class="w-8 h-8 rounded-full bg-[#4e5058] flex items-center justify-center font-bold text-white text-sm">
-                    {{ logged_in_username[0]|upper }}
-                </div>
-                {% endif %}
-                <span class="text-sm font-semibold text-gray-200">{{ logged_in_username }}</span>
-                <span id="userMenuChevron" class="text-[10px] text-gray-500 transition-transform">▼</span>
-            </button>
-
-            <div id="userMenu"
-                class="hidden absolute right-0 mt-2 w-44 bg-[#2b2d31] border border-[#3f4147] rounded-lg shadow-lg py-1 z-30">
-                <a href="/auth/logout"
-                    class="block px-3 py-2 text-xs font-semibold text-gray-300 hover:bg-[#35373c] hover:text-red-400 transition">
-                    🚪 {{ t.main.logout }}
-                </a>
-            </div>
+        <div class="p-3 border-t border-[#3f4147] flex items-center gap-2.5">
+            {{ avatar(logged_in_avatar, logged_in_username, 'bg-[#4e5058]') }}
+            <span class="flex-1 min-w-0 truncate text-sm font-semibold text-gray-200">{{ logged_in_username }}</span>
+            <a href="/auth/logout"
+                class="shrink-0 rounded px-2 py-2.5 text-xs font-semibold text-gray-400 hover:bg-[#35373c] hover:text-red-400 transition">{{ t.main.logout }}</a>
         </div>
         {% endif %}
-        </div>
-    </nav>
+    </aside>
 
     <!-- MAIN FUNCTIONS -->
-    <main class="max-w-6xl mx-auto px-6 pb-12">
+    <main class="content" id="content">
+
+        <!-- Shown while the address names a plugin page that is not listed yet. -->
+        <div id="tab-waiting" class="tab-content hidden p-4 text-sm text-gray-400" role="status">
+            <span class="dui-busy"></span>{{ t.nav.waiting }}
+        </div>
 
         <!-- 0. TAB: STATS (default) -->
         <div id="tab-stats" class="tab-content space-y-6">
+
+            {% if is_owner %}
+            <div id="botPower" role="group" aria-label="{{ t.stats.power }}" class="flex flex-wrap gap-2">
+                {% for act in ('start', 'restart', 'stop') %}
+                <button type="button" hidden data-act="{{ act }}" data-run="power" onclick="powerBot(this)"
+                    class="btn bg-[#2b2d31] hover:bg-[#35373c] border border-[#3f4147] text-gray-200 font-semibold px-4 py-2 rounded transition text-sm">{{ t.stats[act] }}</button>
+                {% endfor %}
+            </div>
+            {% endif %}
 
             <!-- Quick stat cards -->
             <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -131,12 +151,13 @@
                 </div>
             </div>
 
+            {% if is_owner %}
             <!-- Live logs -->
             <div class="bg-[#2b2d31] p-4 rounded-lg border border-[#3f4147] shadow-lg">
                 <div class="flex items-center justify-between mb-2">
                     <h2 class="text-xs font-bold text-gray-400 uppercase tracking-wider">{{ t.stats.live_logs }}</h2>
                     <div class="flex items-center gap-3">
-                        <a href="/api/diagnostics" download
+                        <a href="/bots/{{ bot_id }}/api/diagnostics" download
                            class="text-[10px] font-semibold text-gray-400 hover:text-white transition"
                            title="Versions, plugins, services and this run's log, in one file">⬇ Diagnostics</a>
                         <span class="flex items-center gap-2">
@@ -146,16 +167,18 @@
                     </div>
                 </div>
                 <div id="logsPanel"
-                    class="bg-[#1e1f22] border border-[#3f4147] rounded p-3 h-96 overflow-y-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words">
+                    class="bg-[#1e1f22] border border-[#3f4147] rounded p-3 h-[60vh] lg:h-96 overflow-y-auto font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words">
                 </div>
             </div>
+            {% endif %}
         </div>
 
         <!-- 3. TAB: SETTINGS -->
+        {% if role != 'moderator' %}
         <div id="tab-plugins" class="tab-content hidden space-y-6">
 
             <div
-                class="bg-[#2b2d31] p-4 rounded-lg border border-[#3f4147] shadow-lg flex items-center justify-between">
+                class="bg-[#2b2d31] p-4 rounded-lg border border-[#3f4147] shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold text-white flex items-center gap-2">
                         {{ t.tabs.plugins }}
@@ -169,28 +192,28 @@
                     </p>
                 </div>
 
-                <div class="flex gap-2 bg-[#1e1f22] p-1 rounded-md border border-[#3f4147]">
-                    <button onclick="switchPluginView('installed')" id="plgview-btn-installed"
-                        class="plugin-view-btn px-3 py-1.5 rounded text-xs font-semibold transition bg-indigo-600 text-white">
+                {% if is_owner %}
+                <div class="seg shrink-0">
+                    <button type="button" onclick="switchPluginView('installed')" id="plgview-btn-installed" class="seg-btn" aria-pressed="true">
                         {{ t.plugins.view_installed }}
                     </button>
-                    <button onclick="switchPluginView('browse')" id="plgview-btn-browse"
-                        class="plugin-view-btn px-3 py-1.5 rounded text-xs font-semibold transition text-gray-400 hover:bg-[#35373c]">
+                    <button type="button" onclick="switchPluginView('browse')" id="plgview-btn-browse" class="seg-btn" aria-pressed="false">
                         {{ t.plugins.view_browse }}
                     </button>
-                    <button onclick="switchPluginView('sources')" id="plgview-btn-sources"
-                        class="plugin-view-btn px-3 py-1.5 rounded text-xs font-semibold transition text-gray-400 hover:bg-[#35373c]">
+                    <button type="button" onclick="switchPluginView('sources')" id="plgview-btn-sources" class="seg-btn" aria-pressed="false">
                         {{ t.plugins.view_sources }}
                     </button>
                 </div>
+                {% endif %}
             </div>
 
+            {% if is_owner %}
             <!-- BROWSE: plugins offered by the configured sources -->
             <div id="pluginBrowse" class="plugin-view hidden space-y-4">
-                <div class="flex items-center justify-between">
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <p class="text-xs text-gray-400">{{ t.plugins.browse_hint }}</p>
-                    <button onclick="loadCatalog()"
-                        class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-4 py-2 rounded transition text-xs">
+                    <button type="button" onclick="refreshCatalog(this)"
+                        class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-4 py-2 rounded transition text-xs shrink-0">
                         {{ t.plugins.refresh }}
                     </button>
                 </div>
@@ -203,43 +226,50 @@
             <div id="pluginSources" class="plugin-view hidden space-y-4">
                 <div class="bg-[#2b2d31] p-4 rounded-lg border border-[#3f4147] space-y-3">
                     <p class="text-xs text-gray-400">{{ t.plugins.sources_hint }}</p>
-                    <div class="flex flex-wrap gap-2">
-                        <input type="text" id="source-name" placeholder="short name, e.g. my-plugins"
+                    <form class="flex flex-wrap gap-2" onsubmit="addPluginSource(event)">
+                        <input type="text" id="source-name" required aria-label="Short name" placeholder="short name, e.g. my-plugins"
                             class="flex-1 min-w-[10rem] bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white text-xs focus:outline-none focus:border-indigo-500 transition">
-                        <input type="text" id="source-repo" placeholder="owner/repository"
+                        <input type="text" id="source-repo" required aria-label="Repository" autocapitalize="none" spellcheck="false" placeholder="owner/repository"
                             class="flex-1 min-w-[10rem] bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white text-xs font-mono focus:outline-none focus:border-indigo-500 transition">
-                        <input type="text" id="source-branch" placeholder="branch" value="main"
-                            class="w-32 bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white text-xs font-mono focus:outline-none focus:border-indigo-500 transition">
-                        <button onclick="addPluginSource()"
+                        <input type="text" id="source-branch" aria-label="Branch" autocapitalize="none" spellcheck="false" placeholder="branch" value="main"
+                            class="flex-1 min-w-[8rem] sm:flex-none sm:w-32 bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white text-xs font-mono focus:outline-none focus:border-indigo-500 transition">
+                        <button type="submit"
                             class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-2 rounded transition text-xs">
                             + Add source
                         </button>
-                    </div>
+                    </form>
                 </div>
                 <div id="sourcesList" class="space-y-3">
                     <p class="text-xs text-gray-400">{{ t.plugins.loading }}</p>
                 </div>
             </div>
 
+            {% endif %}
+
             <!-- INSTALLED -->
             <div id="pluginInstalled" class="plugin-view space-y-4">
+                {% if is_owner %}
                 <div class="flex items-center justify-end">
-                    <button onclick="rescanPlugins()"
-                        class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-4 py-2 rounded transition text-xs">
+                    <button type="button" onclick="rescanPlugins(this)"
+                        class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-4 py-2 rounded transition text-xs shrink-0">
                         {{ t.plugins.rescan }}
                     </button>
                 </div>
+                {% endif %}
                 <div id="pluginsList" class="space-y-4">
                     <p class="text-xs text-gray-400">{{ t.plugins.loading }}</p>
                 </div>
             </div>
         </div>
 
+        {% endif %}
+
+        {% if is_owner %}
         <div id="tab-settings" class="tab-content hidden space-y-6">
 
             <!-- Category Selector Header -->
             <div
-                class="bg-[#2b2d31] p-4 rounded-lg border border-[#3f4147] shadow-lg flex items-center justify-between">
+                class="settings-head bg-[#2b2d31] p-4 rounded-lg border border-[#3f4147] shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                     <h2 class="text-xl font-bold text-white flex items-center gap-2">
                         {{ t.settings.title }}
@@ -249,77 +279,206 @@
                 </div>
 
                 <!-- Switch sub-categories -->
-                <div class="flex gap-2 bg-[#1e1f22] p-1 rounded-md border border-[#3f4147]">
-                    <button onclick="switchSettingsCategory('Main')" id="cat-btn-Main"
-                        class="settings-cat-btn px-3 py-1.5 rounded text-xs font-semibold transition bg-indigo-600 text-white">
+                <div class="seg shrink-0">
+                    <button type="button" onclick="switchSettingsCategory('Main')" id="cat-btn-Main" class="seg-btn" aria-pressed="true">
                         {{ t.settings.tab1 }}
                     </button>
-                    <button type="button" onclick="switchSettingsCategory('AI')" id="cat-btn-AI"
-                        class="settings-cat-btn px-3 py-1.5 rounded text-xs font-semibold transition text-gray-400 hover:bg-[#35373c]">
+                    <button type="button" onclick="switchSettingsCategory('Profile')" id="cat-btn-Profile" class="seg-btn" aria-pressed="false">
+                        {{ t.settings.tab_profile }}
+                    </button>
+                    <button type="button" onclick="switchSettingsCategory('Servers')" id="cat-btn-Servers" class="seg-btn" aria-pressed="false">
+                        {{ t.settings.tab_servers }}
+                    </button>
+                    <button type="button" onclick="switchSettingsCategory('AI')" id="cat-btn-AI" class="seg-btn" aria-pressed="false">
                         {{ t.settings.tab_providers }}
                     </button>
-                    <button type="button" onclick="switchSettingsCategory('System')" id="cat-btn-System"
-                        class="settings-cat-btn px-3 py-1.5 rounded text-xs font-semibold transition text-gray-400 hover:bg-[#35373c]">
+                    <button type="button" onclick="switchSettingsCategory('System')" id="cat-btn-System" class="seg-btn" aria-pressed="false">
                         {{ t.settings.tab4 }}
+                    </button>
+                    <button type="button" onclick="switchSettingsCategory('Backup')" id="cat-btn-Backup" class="seg-btn" aria-pressed="false">
+                        {{ t.settings.tab_backup }}
                     </button>
                 </div>
             </div>
 
             <!-- Category: MAIN SETTINGS -->
-            <form id="form-settings-Main" onsubmit="saveSettings(event, 'Main')"
-                class="settings-form bg-[#2b2d31] p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-4">
-                <h3
-                    class="text-md font-bold text-gray-200 border-b border-[#3f4147] pb-2 uppercase text-xs tracking-wider">
-                    {{ t.settings.main_settings.title }} </h3>
+            <div id="form-settings-Main" class="settings-form space-y-6">
+                <form onsubmit="saveSettings(event, 'Main')"
+                    class="bg-[#2b2d31] p-4 sm:p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-4">
+                    <h3
+                        class="text-md font-bold text-gray-200 border-b border-[#3f4147] pb-2 uppercase text-xs tracking-wider">
+                        {{ t.settings.main_settings.title }} </h3>
 
-                <div>
-                    <label class="block text-xs font-bold text-gray-400 uppercase mb-1"> {{
-                        t.settings.main_settings.sub_title2 }} </label>
-                    <input type="text" name="home_guild_id" id="set_home_guild_id"
-                        value="{{ settings_main.get('home_guild_id', '') }}"
-                        class="w-full bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white focus:outline-none focus:border-indigo-500 transition font-mono">
-                    <p class="text-[11px] text-gray-400 mt-1"> {{ t.settings.main_settings.description2 }} </p>
-                </div>
-
-                <!-- Currency: the symbol is narrow because it holds one emoji,
-                     the name takes the rest of the row. Plugins that deal in
-                     currency read both through ctx.economy. -->
-                <div>
-                    <label class="block text-xs font-bold text-gray-400 uppercase mb-1">Currency</label>
-                    <div class="flex gap-2 items-start">
-                        <div class="flex items-center gap-2 shrink-0">
-                            <input type="text" name="currency_symbol" id="set_currency_symbol"
-                                value="{{ settings_main.get('currency_symbol', '') }}"
-                                placeholder="🪙" maxlength="64" autocomplete="off"
-                                oninput="previewCurrencySymbol()"
-                                class="w-20 text-center bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white focus:outline-none focus:border-indigo-500 transition">
-                            <img id="currencySymbolPreview" alt="" class="hidden w-6 h-6 rounded">
-                        </div>
-                        <input type="text" name="currency_name" id="set_currency_name"
-                            value="{{ settings_main.get('currency_name', '') }}"
-                            placeholder="coins" maxlength="32" autocomplete="off"
-                            class="flex-1 bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white focus:outline-none focus:border-indigo-500 transition">
+                    <div>
+                        <label for="set_home_guild_id" class="block text-xs font-bold text-gray-400 uppercase mb-1"> {{
+                            t.settings.main_settings.sub_title2 }} </label>
+                        <input type="text" name="home_guild_id" id="set_home_guild_id"
+                            value="{{ settings_main.get('home_guild_id', '') }}"
+                            class="w-full bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white focus:outline-none focus:border-indigo-500 transition font-mono">
+                        <p class="text-[11px] text-gray-400 mt-1"> {{ t.settings.main_settings.description2 }} </p>
+                        <p id="homeGuildLocked" hidden class="text-[11px] text-amber-300 mt-1">{{ t.settings.servers.home_locked }}</p>
                     </div>
-                    <p class="text-[11px] text-gray-400 mt-1">
-                        A plain emoji, or a server one pasted as
-                        <code>&lt;:name:id&gt;</code> — the bot can use any emoji from a
-                        server it is in. The name is what plugins call the currency.
-                    </p>
+
+                    <!-- Currency: the symbol is narrow because it holds one emoji,
+                         the name takes the rest of the row. Plugins that deal in
+                         currency read both through ctx.economy. -->
+                    <div>
+                        <label class="block text-xs font-bold text-gray-400 uppercase mb-1">Currency</label>
+                        <div class="flex gap-2 items-start">
+                            <div class="flex items-center gap-2 shrink-0">
+                                <input type="text" name="currency_symbol" id="set_currency_symbol"
+                                    value="{{ settings_main.get('currency_symbol', '') }}"
+                                    placeholder="🪙" maxlength="64" autocomplete="off"
+                                    oninput="previewCurrencySymbol()"
+                                    class="w-20 text-center bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white focus:outline-none focus:border-indigo-500 transition">
+                                <img id="currencySymbolPreview" alt="" class="hidden w-6 h-6 rounded">
+                            </div>
+                            <input type="text" name="currency_name" id="set_currency_name"
+                                value="{{ settings_main.get('currency_name', '') }}"
+                                placeholder="coins" maxlength="32" autocomplete="off"
+                                class="flex-1 bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white focus:outline-none focus:border-indigo-500 transition">
+                        </div>
+                        <p class="text-[11px] text-gray-400 mt-1">
+                            A plain emoji, or a server one pasted as
+                            <code>&lt;:name:id&gt;</code> — the bot can use any emoji from a
+                            server it is in. The name is what plugins call the currency.
+                        </p>
+                    </div>
+
+                    <div class="pt-2">
+                        <button type="submit"
+                            class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-6 py-2 rounded transition shadow-md text-sm flex items-center gap-2">
+                            {{ t.settings.main_settings.save }}
+                        </button>
+                    </div>
+                </form>
+
+                <!-- Filled from /api/presence; see presence.js. -->
+                <section aria-labelledby="presenceTitle"
+                    class="bg-[#2b2d31] p-4 sm:p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-4">
+                    <h3 id="presenceTitle" class="font-bold text-gray-200 border-b border-[#3f4147] pb-2 uppercase text-xs tracking-wider">
+                        {{ t.settings.presence.title }}</h3>
+                    <label class="flex items-center justify-between gap-4 bg-[#1e1f22] p-3 rounded-lg border border-[#3f4147] cursor-pointer">
+                        <span class="min-w-0">
+                            <span class="block text-sm font-semibold text-white">{{ t.settings.presence.switch }}</span>
+                            <span class="block text-xs text-gray-400 mt-1">{{ t.settings.presence.hint }}</span>
+                        </span>
+                        <input type="checkbox" id="presenceSwitch" class="switch" data-run="presence" disabled onchange="togglePresence(this)">
+                    </label>
+                    <p id="presenceStatus" role="status" class="text-xs text-gray-400"></p>
+                    <button type="button" id="presenceRetry" hidden data-run="presence" onclick="switchPresence(this, true)"
+                        class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-4 py-2 rounded transition text-xs">{{ t.settings.presence.retry }}</button>
+                    <p class="text-xs text-gray-400">{{ t.settings.presence.portal }}
+                        <a id="presencePortal" href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer"
+                            class="text-indigo-400 hover:text-indigo-300 hover:underline font-semibold">{{ t.settings.presence.portal_link }} ↗</a></p>
+                </section>
+            </div>
+
+            <!-- Category: PROFILE -->
+            <!-- Filled from /api/profile when it is opened; see profile.js. -->
+            <form id="form-settings-Profile"
+                class="settings-form hidden bg-[#2b2d31] p-4 sm:p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-5">
+                <div class="border-b border-[#3f4147] pb-3">
+                    <h3 class="text-xs font-bold text-gray-200 uppercase tracking-wider">{{ t.settings.profile.title }}</h3>
+                    <p class="text-xs text-gray-400 mt-1">{{ t.settings.profile.description }}</p>
                 </div>
 
-                <div class="pt-2">
-                    <button type="submit"
-                        class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-6 py-2 rounded transition shadow-md text-sm flex items-center gap-2">
-                        {{ t.settings.main_settings.save }}
-                    </button>
-                </div>
+                <div id="profileStatus" role="status" class="text-sm text-gray-400"></div>
+
+                <fieldset id="profileFields" class="hidden grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+                    <div class="min-w-0 space-y-5">
+                        <div>
+                            <label for="profile_username" class="block text-xs font-bold text-gray-400 uppercase mb-1">{{ t.settings.profile.name }}</label>
+                            <input type="text" id="profile_username" required minlength="2" maxlength="32" autocomplete="off"
+                                aria-describedby="profile_username_error profile_username_hint"
+                                class="w-full bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white focus:outline-none focus:border-indigo-500 transition">
+                            <p id="profile_username_error" class="field-error"></p>
+                            <p id="profile_username_hint" class="text-[11px] text-gray-400 mt-1">{{ t.settings.profile.name_hint }}</p>
+                        </div>
+
+                        <div>
+                            <label for="profile_description" class="block text-xs font-bold text-gray-400 uppercase mb-1">{{ t.settings.profile.about }}</label>
+                            <textarea id="profile_description" rows="5" maxlength="400"
+                                aria-describedby="profile_description_error profile_description_hint"
+                                class="w-full bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white focus:outline-none focus:border-indigo-500 transition"></textarea>
+                            <p id="profile_description_error" class="field-error"></p>
+                            <p id="profile_description_hint" class="text-[11px] text-gray-400 mt-1 flex justify-between gap-4">
+                                <span>{{ t.settings.profile.about_hint }}</span><span id="profileCount" class="shrink-0"></span>
+                            </p>
+                        </div>
+
+                        {% for kind, label, hint in [
+                            ('avatar', t.settings.profile.picture, t.settings.profile.picture_hint),
+                            ('banner', t.settings.profile.banner, t.settings.profile.banner_hint),
+                        ] %}
+                        <div role="group" aria-labelledby="profile_{{ kind }}_label">
+                            <span id="profile_{{ kind }}_label" class="block text-xs font-bold text-gray-400 uppercase mb-1">{{ label }}</span>
+                            <div class="flex flex-wrap gap-2">
+                                <input type="file" id="profile_{{ kind }}" data-image="{{ kind }}" accept="image/png,image/jpeg,image/gif" class="hidden" tabindex="-1" aria-hidden="true">
+                                <button type="button" data-choose="{{ kind }}" aria-describedby="profile_{{ kind }}_error"
+                                    class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-4 py-2 rounded transition text-sm">{{ t.settings.profile.choose }}</button>
+                                <button type="button" data-remove="{{ kind }}"
+                                    class="text-gray-400 hover:text-red-400 hover:bg-[#35373c] font-semibold px-3 py-2 rounded transition text-sm">{{ t.settings.profile.remove }}</button>
+                            </div>
+                            <p id="profile_{{ kind }}_error" class="field-error"></p>
+                            <p class="text-[11px] text-gray-400 mt-1">{{ hint }}</p>
+                        </div>
+                        {% endfor %}
+                    </div>
+
+                    <div class="min-w-0">
+                        <span class="block text-xs font-bold text-gray-400 uppercase mb-1">{{ t.settings.profile.preview }}</span>
+                        <div class="profile-card">
+                            <div id="previewBanner" class="profile-banner"></div>
+                            <div id="previewAvatar" class="profile-avatar"></div>
+                            <div class="p-4 pt-2">
+                                <p id="previewName" class="text-lg font-bold text-white break-words"></p>
+                                <p id="previewAbout" class="mt-2 text-sm text-gray-300 whitespace-pre-wrap break-words"></p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="flex flex-wrap gap-2 lg:col-span-2">
+                        <button type="submit" id="profileSave" data-run="profile" data-act="save"
+                            class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-6 py-2 rounded transition shadow-md text-sm">{{ t.settings.profile.save }}</button>
+                        <button type="button" id="profileUndo" data-run="profile" data-act="undo"
+                            class="text-gray-300 hover:bg-[#35373c] font-semibold px-4 py-2 rounded transition text-sm">{{ t.settings.profile.undo }}</button>
+                    </div>
+                </fieldset>
             </form>
+
+            <!-- Category: SERVERS. Filled by servers.js. -->
+            <div id="form-settings-Servers"
+                class="settings-form hidden bg-[#2b2d31] p-4 sm:p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-5">
+
+                <h3 class="font-bold text-gray-200 border-b border-[#3f4147] pb-2 uppercase text-xs tracking-wider">
+                    {{ t.settings.servers.title }}</h3>
+
+                <label class="flex items-center justify-between gap-4 bg-[#1e1f22] p-3 rounded-lg border border-[#3f4147] cursor-pointer">
+                    <span class="min-w-0">
+                        <span class="block text-sm font-semibold text-white">{{ t.settings.servers.several }}</span>
+                        <span class="block text-xs text-gray-400 mt-1">{{ t.settings.servers.several_hint }}</span>
+                    </span>
+                    <input type="checkbox" id="allowSeveral" class="switch" onchange="toggleSeveral(this)">
+                </label>
+
+                <div id="serversList" class="space-y-3">
+                    <p class="text-xs text-gray-400">{{ t.settings.servers.loading }}</p>
+                </div>
+
+                <div id="serversMore" hidden class="space-y-3">
+                    <a id="serverInvite" target="_blank" rel="noopener noreferrer"
+                        class="btn inline-flex items-center bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-2 rounded transition text-sm">{{ t.settings.servers.invite }} ↗</a>
+                    <p class="text-xs text-gray-400">{{ t.settings.servers.next }}</p>
+                    <p class="text-xs text-gray-400">{{ t.settings.servers.public }}</p>
+                </div>
+            </div>
 
             <!-- Category: PROVIDERS -->
             <!-- Rendered from /api/providers rather than the template: the
                  broker reports which keys are set but never their values. -->
             <div id="form-settings-AI"
-                class="settings-form hidden bg-[#2b2d31] p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-5">
+                class="settings-form hidden bg-[#2b2d31] p-4 sm:p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-5">
 
                 <div class="border-b border-[#3f4147] pb-3">
                     <h3 class="text-md font-bold text-gray-200 uppercase text-xs tracking-wider">
@@ -338,9 +497,76 @@
                 </div>
             </div>
 
+            <!-- Category: BACKUP -->
+            <div id="form-settings-Backup" class="settings-form hidden space-y-6">
+
+                <div id="backupResult" class="hidden p-3.5 rounded-lg border text-xs leading-relaxed" role="status"></div>
+
+                <form onsubmit="createBackup(event)"
+                    class="bg-[#2b2d31] p-4 sm:p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-4">
+                    <div class="border-b border-[#3f4147] pb-3">
+                        <h3 class="font-bold text-gray-200 uppercase text-xs tracking-wider">{{ t.settings.backup.create_title }}</h3>
+                        <p class="text-xs text-gray-400 mt-1">{{ t.settings.backup.create_description }}</p>
+                    </div>
+                    <div>
+                        <label for="backupPassword" class="block text-xs font-bold text-gray-400 uppercase mb-1">{{ t.settings.backup.password }}</label>
+                        <div class="flex gap-2">
+                            <input type="password" id="backupPassword" required minlength="8" autocomplete="new-password"
+                                class="flex-1 min-w-0 bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white text-sm focus:outline-none focus:border-indigo-500 transition">
+                            <button type="button" data-reveal="backupPassword" aria-label="Show or hide the password"
+                                class="shrink-0 w-16 rounded border border-[#3f4147] bg-[#1e1f22] hover:bg-[#35373c] text-xs font-semibold text-gray-300 transition">Show</button>
+                        </div>
+                        <p class="text-[11px] text-gray-400 mt-1">{{ t.settings.backup.password_hint }}</p>
+                    </div>
+                    <button type="submit"
+                        class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-6 py-2 rounded transition shadow-md text-sm">
+                        {{ t.settings.backup.create }}
+                    </button>
+                    <p class="text-[11px] text-gray-400">{{ t.settings.backup.not_included }}</p>
+                </form>
+
+                <form onsubmit="restoreBackup(event)"
+                    class="bg-[#2b2d31] p-4 sm:p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-4">
+                    <div class="border-b border-[#3f4147] pb-3">
+                        <h3 class="font-bold text-gray-200 uppercase text-xs tracking-wider">{{ t.settings.backup.restore_title }}</h3>
+                        <p class="text-xs text-gray-400 mt-1">{{ t.settings.backup.restore_description }}</p>
+                    </div>
+                    <div>
+                        <label for="restoreFile" class="block text-xs font-bold text-gray-400 uppercase mb-1">{{ t.settings.backup.file }}</label>
+                        <input type="file" id="restoreFile" name="file" required
+                            class="block w-full text-xs text-gray-300 file:mr-3 file:rounded file:border-0 file:bg-[#35373c] file:px-4 file:py-2 file:text-xs file:font-semibold file:text-gray-200">
+                    </div>
+                    <div>
+                        <label for="restorePassword" class="block text-xs font-bold text-gray-400 uppercase mb-1">{{ t.settings.backup.restore_password }}</label>
+                        <div class="flex gap-2">
+                            <input type="password" id="restorePassword" name="password" required autocomplete="off"
+                                class="flex-1 min-w-0 bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white text-sm focus:outline-none focus:border-indigo-500 transition">
+                            <button type="button" data-reveal="restorePassword" aria-label="Show or hide the password"
+                                class="shrink-0 w-16 rounded border border-[#3f4147] bg-[#1e1f22] hover:bg-[#35373c] text-xs font-semibold text-gray-300 transition">Show</button>
+                        </div>
+                    </div>
+                    <button type="submit" data-run="restore" data-act="restore"
+                        class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-6 py-2 rounded transition shadow-md text-sm">
+                        {{ t.settings.backup.restore }}
+                    </button>
+                </form>
+
+                <div id="undoRestore"
+                    class="hidden bg-[#2b2d31] p-4 sm:p-6 rounded-lg border border-[#3f4147] shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div>
+                        <h3 class="font-bold text-gray-200 uppercase text-xs tracking-wider">{{ t.settings.backup.undo_title }}</h3>
+                        <p id="undoRestoreText" class="text-xs text-gray-400 mt-1"></p>
+                    </div>
+                    <button type="button" onclick="undoRestore(this)" data-run="restore" data-act="undo"
+                        class="shrink-0 bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 font-semibold px-4 py-2 rounded transition text-xs">
+                        {{ t.settings.backup.undo }}
+                    </button>
+                </div>
+            </div>
+
             <!-- Category: API KEYS & TOKEN -->
             <form id="form-settings-System" onsubmit="saveSystemSettings(event)"
-                class="settings-form hidden bg-[#2b2d31] p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-5">
+                class="settings-form hidden bg-[#2b2d31] p-4 sm:p-6 rounded-lg border border-[#3f4147] shadow-lg space-y-5">
 
                 <div class="border-b border-[#3f4147] pb-3">
                     <h3
@@ -363,27 +589,31 @@
                 <div>
                     <label class="block text-xs font-bold text-gray-400 uppercase mb-1.5"> {{
                         t.settings.system.field1_title }} </label>
-                    <div class="relative group">
+                    <div class="flex gap-2">
                         <input type="password" name="DISCORD_BOT_TOKEN" id="set_discord_bot_token"
-                            value="{{ discord_token }}" placeholder="Enter new token..." onmouseenter="this.type='text'"
-                            onmouseleave="this.type='password'" autocomplete="off"
-                            class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white font-mono text-sm focus:outline-none focus:border-indigo-500 transition group-hover:border-indigo-500/60">
+                            value="{{ discord_token }}" placeholder="Enter new token..." autocomplete="off"
+                            class="flex-1 min-w-0 bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white font-mono text-sm focus:outline-none focus:border-indigo-500 transition">
+                        <button type="button" data-reveal="set_discord_bot_token" aria-label="Show or hide {{ t.settings.system.field1_title }}"
+                            class="shrink-0 w-16 rounded-lg border border-[#3f4147] bg-[#1e1f22] hover:bg-[#35373c] text-xs font-semibold text-gray-300 transition">Show</button>
                     </div>
                     <p class="text-[11px] text-gray-400 mt-1"> {{ t.settings.system.field1_description }} </p>
                 </div>
 
+                {% if is_main %}
                 <!-- Discord OAuth Client Secret (enables dashboard login) -->
                 <div>
                     <label class="block text-xs font-bold text-gray-400 uppercase mb-1.5"> {{
                         t.settings.system.field2_title }} </label>
-                    <div class="relative group">
+                    <div class="flex gap-2">
                         <input type="password" name="DISCORD_CLIENT_SECRET" id="set_discord_client_secret"
-                            value="{{ discord_client_secret }}" placeholder="Enter client secret..."
-                            onmouseenter="this.type='text'" onmouseleave="this.type='password'" autocomplete="off"
-                            class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white font-mono text-sm focus:outline-none focus:border-indigo-500 transition group-hover:border-indigo-500/60">
+                            value="{{ discord_client_secret }}" placeholder="Enter client secret..." autocomplete="off"
+                            class="flex-1 min-w-0 bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white font-mono text-sm focus:outline-none focus:border-indigo-500 transition">
+                        <button type="button" data-reveal="set_discord_client_secret" aria-label="Show or hide {{ t.settings.system.field2_title }}"
+                            class="shrink-0 w-16 rounded-lg border border-[#3f4147] bg-[#1e1f22] hover:bg-[#35373c] text-xs font-semibold text-gray-300 transition">Show</button>
                     </div>
                     <p class="text-[11px] text-gray-400 mt-1"> {{ t.settings.system.field2_description }} </p>
                 </div>
+                {% endif %}
 
                 <div class="pt-2">
                     <button type="submit"
@@ -393,15 +623,19 @@
                 </div>
             </form>
 
-            <p id="settingsStatusMsg"
-                class="text-sm font-semibold hidden p-3 rounded bg-[#2b2d31] border border-[#3f4147] text-center"></p>
-
         </div>
+        {% endif %}
 
     </main>
 
-    <!-- Custom Dashboard Logic Script -->
-    <script src="/static/script.js"></script>
+    </div>
+
+    <script src="{{ static_url('feedback.js') }}"></script>
+    <script src="{{ static_url('common.js') }}"></script>
+    {% if is_owner %}<script src="{{ static_url('profile.js') }}"></script>
+    <script src="{{ static_url('presence.js') }}"></script>{% endif %}
+    <script src="{{ static_url('script.js') }}"></script>
+    <script src="{{ static_url('servers.js') }}"></script>
 </body>
 
 </html>

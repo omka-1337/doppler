@@ -1,8 +1,9 @@
-// ---------------------------------------------------------------------
-// LAYOUT BUILDER (Components V2): several independent cards (each its own
-// Container: own accent color, own ordered text/image blocks), all sent
-// together as ONE Discord message. No lines between cards, just spacing.
+// Which bot this dashboard is for. Every request below is scoped to it.
+const BOT_BASE = `/bots/${document.body.dataset.botId}`;
 
+// What the signed-in person may do: 'owner', 'manager' or 'moderator'. The server
+// checks every request; this only decides what is worth showing.
+const IS_OWNER = document.body.dataset.role === 'owner';
 
 // ---------------------------------------------------------------------
 
@@ -30,47 +31,13 @@ function previewCurrencySymbol() {
 }
 
 // Save settings via API
-async function saveSettings(event, category) {
+function saveSettings(event, category) {
     event.preventDefault();
-    const form = event.target;
-    const formData = new FormData(form);
+    const settings = Object.fromEntries(new FormData(event.target));
 
-    const statusMsg = document.getElementById('settingsStatusMsg');
-
-    const settingsPayload = {
-        category: category,
-        settings: {}
-    };
-
-    formData.forEach((value, key) => {
-        settingsPayload.settings[key] = value;
-    });
-
-    try {
-        const res = await fetch('/api/save-settings', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(settingsPayload)
-        });
-
-        const data = await res.json();
-
-        if (res.ok) {
-            statusMsg.textContent = `✅ ${data.message || 'The settings have been successfully saved'}`;
-            statusMsg.className = 'text-sm font-semibold p-3 rounded bg-[#2b2d31] border border-green-500/50 text-green-400 text-center';
-        } else {
-            statusMsg.textContent = `❌ ${data.detail || 'Error saving'}`;
-            statusMsg.className = 'text-sm font-semibold p-3 rounded bg-[#2b2d31] border border-red-500/50 text-red-400 text-center';
-        }
-    } catch (err) {
-        statusMsg.textContent = '❌ Error connecting to the server';
-        statusMsg.className = 'text-sm font-semibold p-3 rounded bg-[#2b2d31] border border-red-500/50 text-red-400 text-center';
-    }
-
-    statusMsg.classList.remove('hidden');
-    setTimeout(() => {
-        statusMsg.classList.add('hidden');
-    }, 4000);
+    DopplerUI.run(event.target.querySelector('[type="submit"]'),
+        () => api('POST', BOT_BASE + '/api/save-settings', { category, settings }),
+        { busy: 'Saving...', done: 'Settings saved.' });
 }
 
 // ---------------------------------------------------------------------
@@ -78,7 +45,7 @@ async function saveSettings(event, category) {
 // Loading settings from the database
 async function loadSystemSettings() {
     try {
-        const response = await fetch('/api/settings/system');
+        const response = await fetch(BOT_BASE + '/api/settings/system');
         if (!response.ok) throw new Error("Unable to load settings");
 
         const data = await response.json();
@@ -93,8 +60,6 @@ async function loadSystemSettings() {
         console.error("Error loading settings:", error);
     }
 }
-
-// ---------------------------------------------------------------------
 
 // ---------------------------------------------------------------------
 
@@ -118,7 +83,7 @@ function formatUptime(totalSeconds) {
 
 async function refreshStats() {
     try {
-        const res = await fetch('/api/stats');
+        const res = await fetch(BOT_BASE + '/api/stats');
         if (!res.ok) throw new Error('Failed to fetch stats');
         const data = await res.json();
 
@@ -142,6 +107,8 @@ async function refreshStats() {
         const pluginsEl = document.getElementById('statPlugins');
         const latencyEl = document.getElementById('statLatency');
 
+        if (IS_OWNER) showPower(data.stopped);
+
         if (data.bot) {
             const online = data.bot.connected;
             if (statusDot) statusDot.className = `w-2.5 h-2.5 rounded-full ${online ? 'bg-green-500' : 'bg-red-500'}`;
@@ -151,7 +118,7 @@ async function refreshStats() {
             if (latencyEl) latencyEl.textContent = data.bot.latency_ms !== null ? `${data.bot.latency_ms} ms` : '—';
         } else {
             if (statusDot) statusDot.className = 'w-2.5 h-2.5 rounded-full bg-red-500';
-            if (statusText) statusText.textContent = 'Unreachable';
+            if (statusText) statusText.textContent = data.stopped ? 'Stopped' : 'Unreachable';
             if (uptimeEl) uptimeEl.textContent = '—';
             if (pluginsEl) pluginsEl.textContent = '—';
             if (latencyEl) latencyEl.textContent = '—';
@@ -159,6 +126,28 @@ async function refreshStats() {
     } catch (err) {
         console.error('Error fetching stats:', err);
     }
+}
+
+// Start, or restart and stop: whichever the bot can do now.
+function showPower(stopped) {
+    document.querySelectorAll('#botPower [data-act]').forEach(button => {
+        button.hidden = (button.dataset.act === 'start') !== stopped;
+    });
+}
+
+const POWER = {
+    start: ['Starting...', 'The bot is starting.'],
+    restart: ['Restarting...', 'The bot is restarting. That takes a few seconds.'],
+    stop: ['Stopping...', 'The bot is stopped.'],
+};
+
+function powerBot(button) {
+    const act = button.dataset.act;
+    DopplerUI.run(button, async () => {
+        if (act === 'restart') await api('POST', `/api${BOT_BASE}/restart`);
+        else await api('POST', `/api${BOT_BASE}/enabled`, { enabled: act === 'start' });
+        await refreshStats();
+    }, { busy: POWER[act][0], done: POWER[act][1] });
 }
 
 function initStats() {
@@ -203,7 +192,7 @@ function connectLogsWebSocket() {
     if (!panel) return;
 
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${protocol}//${location.host}/ws/logs`);
+    const ws = new WebSocket(`${protocol}//${location.host}${BOT_BASE}/ws/logs`);
 
     ws.onopen = () => {
         if (dot) dot.className = 'w-2 h-2 rounded-full bg-green-500';
@@ -237,93 +226,268 @@ function connectLogsWebSocket() {
 // ---------------------------------------------------------------------
 
 document.addEventListener('DOMContentLoaded', () => {
-    loadSystemSettings();
+    initNav();
+    openTabFromAddress();
+    if (IS_OWNER) loadSystemSettings();
+    if (IS_OWNER) loadPresence();
     previewCurrencySymbol();
     initStats();
     connectLogsWebSocket();
-    loadPluginPages();
+    serversReady = loadServers();
+    serversReady.then(loadPluginPages);
+    watchPluginPages();
+    checkForUpdates();
 });
 
 async function saveSystemSettings(event) {
     event.preventDefault();
+    const form = event.target;
 
-    const confirmed = confirm(
-        "Are you sure you want to save the new keys?\n\n" +
-        "If you change your Discord token, the bot will restart. Please wait a few seconds after saving."
-    );
+    if (!await DopplerUI.confirm({
+        title: 'Save the new keys?',
+        text: 'If you change the Discord token, the bot restarts. That takes a few seconds.',
+        action: 'Save keys',
+    })) return;
 
-    if (!confirmed) return;
-
-    const formData = new FormData(event.target);
-
-    try {
-        const response = await fetch('/api/settings/system', {
-            method: 'POST',
-            body: formData
-        });
-
-        const res = await response.json();
-
-        if (res.status === 'restarting') {
-            alert('Keys saved. The bot is restarting... The page will refresh in 5 seconds.');
-            setTimeout(() => window.location.reload(), 5000);
-        } else {
-            alert('The keys have been successfully saved.');
+    DopplerUI.run(form.querySelector('[type="submit"]'), async () => {
+        const res = await api('POST', BOT_BASE + '/api/settings/system', new FormData(form));
+        if (res.status !== 'restarting') {
+            DopplerUI.toast('Keys saved.', 'success');
+            return;
         }
-    } catch (e) {
-        alert('A save error occurred, or the bot is restarting.');
+        DopplerUI.toast('Keys saved. The bot is restarting, and this page reloads when it is done.', 'success');
+        await waitForRestart();
+        window.location.reload();
+    }, { busy: 'Saving...' });
+}
+
+// Changing the main bot's token restarts the dashboard as well, so reloading
+// after a fixed time could land on an error page.
+async function waitForRestart() {
+    const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+    await pause(5000);
+    for (let attempt = 0; attempt < 30; attempt++) {
+        try {
+            const res = await fetch(BOT_BASE + '/api/stats');
+            if (res.ok || res.status === 401) return;
+        } catch (e) {
+            // Still restarting.
+        }
+        await pause(2000);
     }
+    throw new Error('The dashboard has not come back after a minute. Check its container, then reload this page.');
+}
+
+function pressOnly(selector, activeId) {
+    document.querySelectorAll(selector).forEach(btn =>
+        btn.setAttribute('aria-pressed', String(btn.id === activeId)));
 }
 
 // Switch sub-categories inside Settings tab
 function switchSettingsCategory(catName) {
     document.querySelectorAll('.settings-form').forEach(form => {
-        form.classList.add('hidden');
+        form.classList.toggle('hidden', form.id !== `form-settings-${catName}`);
     });
-
-    document.querySelectorAll('.settings-cat-btn').forEach(btn => {
-        btn.className = 'settings-cat-btn px-3 py-1.5 rounded text-xs font-semibold transition text-gray-400 hover:bg-[#35373c]';
-    });
-
-    const activeForm = document.getElementById(`form-settings-${catName}`);
-    if (activeForm) {
-        activeForm.classList.remove('hidden');
-    }
+    pressOnly('#tab-settings .seg-btn', `cat-btn-${catName}`);
 
     if (catName === 'AI') loadProviders();
+    if (catName === 'Profile') loadProfile();
+    if (catName === 'Backup') loadBackupStatus();
+    if (catName === 'Servers') loadServers();
+    if (catName === 'Main') loadPresence();
+}
 
-    const activeBtn = document.getElementById(`cat-btn-${catName}`);
-    if (activeBtn) {
-        activeBtn.className = 'settings-cat-btn px-3 py-1.5 rounded text-xs font-semibold transition bg-indigo-600 text-white';
+// ---------------------------------------------------------------------
+// BACKUP AND RESTORE
+
+const formatDate = seconds => new Date(seconds * 1000)
+    .toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+
+function createBackup(event) {
+    event.preventDefault();
+    const form = event.target;
+
+    DopplerUI.run(form.querySelector('[type="submit"]'), async () => {
+        let res;
+        try {
+            res = await fetch(BOT_BASE + '/api/backup', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ password: $('backupPassword').value }),
+            });
+        } catch (e) {
+            throw new Error('Could not reach the dashboard server.');
+        }
+        if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(typeof data.detail === 'string' ? data.detail : `The server answered with HTTP ${res.status}.`);
+        }
+
+        const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '');
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(await res.blob());
+        link.download = name ? name[1] : 'bot.doppler-backup';
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        form.reset();
+    }, { busy: 'Making the backup...', done: 'Backup made. Keep its password somewhere safe.' });
+}
+
+function restoreBackup(event) {
+    event.preventDefault();
+    const form = event.target;
+
+    DopplerUI.run(form.querySelector('[type="submit"]'), async () => {
+        const found = await api('POST', BOT_BASE + '/api/backup/check', new FormData(form));
+
+        const missing = found.missing_plugins.length
+            ? ` These plugins were on but are not installed here: ${found.missing_plugins.join(', ')}. Install them afterwards and they find their data again.`
+            : '';
+        if (!await DopplerUI.confirm({
+            title: `Restore the backup of ${found.bot_name}?`,
+            text: `Made on ${formatDate(found.created_at)}, with ${found.plugins.length} plugin(s) on.${missing} ` +
+                'It replaces all of this bot\'s settings and plugin data, and the bot restarts. You can undo it afterwards.',
+            action: 'Restore',
+            danger: true,
+        })) {
+            await api('POST', BOT_BASE + '/api/backup/discard');
+            return;
+        }
+
+        await api('POST', BOT_BASE + '/api/backup/restore');
+        form.reset();
+        await finishRestore('Backup restored. The bot is starting again.');
+    }, { busy: 'Working...' });
+}
+
+async function undoRestore(button) {
+    if (!await DopplerUI.confirm({
+        title: 'Undo the last restore?',
+        text: 'This brings back the settings and plugin data from just before it. Anything that changed since the restore is swapped out, and the bot restarts.',
+        action: 'Undo restore',
+        danger: true,
+    })) return;
+
+    DopplerUI.run(button, async () => {
+        await api('POST', BOT_BASE + '/api/backup/undo');
+        await finishRestore('The restore was undone. The bot is starting again.');
+    }, { busy: 'Undoing...' });
+}
+
+// The bot container does the restoring, usually within a few seconds.
+async function finishRestore(message) {
+    for (let attempt = 0; attempt < 60; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 1000));
+        const status = await loadBackupStatus();
+        if (status.pending) continue;
+        if (status.result && !status.result.ok) {
+            throw new Error('The backup could not be restored. The bot still has the data it had.');
+        }
+        DopplerUI.toast(message, 'success');
+        // The forms on this page were filled in before the restore.
+        setTimeout(() => window.location.reload(), 2500);
+        return;
+    }
+    throw new Error('The bot container has not picked this up yet. Check that it is running; the restore starts as soon as it is.');
+}
+
+async function loadBackupStatus() {
+    let status;
+    try {
+        status = await api('GET', BOT_BASE + '/api/backup/status');
+    } catch (e) {
+        // The next look at it may work; a restore keeps asking.
+        return { pending: true };
+    }
+
+    const box = $('backupResult');
+    const { pending, result, undo } = status;
+    const failed = result && !result.ok;
+    box.classList.toggle('hidden', !pending && !failed);
+    box.className = box.className.replace(/ (bg|border|text)-(red|indigo)-\S+/g, '') + (failed && !pending
+        ? ' bg-red-500/10 border-red-500/30 text-red-300'
+        : ' bg-indigo-500/10 border-indigo-500/30 text-indigo-200');
+    if (pending) box.textContent = 'A restore is waiting for the bot container.';
+    else if (failed) box.textContent = `The restore on ${formatDate(result.at)} failed, and the bot kept the data it had. ${result.error}`;
+
+    $('undoRestore').classList.toggle('hidden', !undo || pending);
+    if (undo) $('undoRestoreText').textContent =
+        `Brings back this bot's settings and plugin data as they were on ${formatDate(undo.created_at)}.`;
+    return status;
+}
+
+// ---------------------------------------------------------------------
+// SIDEBAR AND TABS
+//
+// The open tab is the address's #part, so the links in the sidebar are plain
+// links: back works, and a reload or a bookmark opens the same tab.
+
+const phoneLayout = window.matchMedia('(max-width: 1023px)');
+
+function setNavOpen(open) {
+    const root = document.documentElement;
+    const wasOpen = root.classList.contains('nav-open');
+    open = open && phoneLayout.matches;
+    root.classList.toggle('nav-open', open);
+    $('navOpen').setAttribute('aria-expanded', String(open));
+    // Nothing behind the open drawer can be reached by keyboard either.
+    $('content').inert = open;
+    if (open) $('navClose').focus();
+    else if (wasOpen && phoneLayout.matches) $('navOpen').focus({ preventScroll: true });
+}
+
+function initNav() {
+    $('navOpen').addEventListener('click', () => setNavOpen(true));
+    $('navClose').addEventListener('click', () => setNavOpen(false));
+    $('navBackdrop').addEventListener('click', () => setNavOpen(false));
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape') setNavOpen(false);
+    });
+    // Choosing the tab that is already open changes no address.
+    $('sidebar').addEventListener('click', event => {
+        if (event.target.closest('a[data-tab]')) setNavOpen(false);
+    });
+    phoneLayout.addEventListener('change', () => setNavOpen(false));
+    window.addEventListener('hashchange', openTabFromAddress);
+}
+
+// Whether the plugin pages have been listed yet: until then, an address that
+// names one is not wrong, only early.
+let pluginPagesKnown = false;
+
+function openTabFromAddress() {
+    const name = decodeURIComponent(location.hash.slice(1)) || 'stats';
+    if ($(`tab-${name}`)) {
+        switchTab(name);
+    } else if (name.startsWith('plugin-') && !pluginPagesKnown) {
+        switchTab('waiting');
+    } else {
+        history.replaceState(null, '', '#stats');
+        switchTab('stats');
     }
 }
 
-// Tab Switcher
 function switchTab(tabName) {
     document.querySelectorAll('.tab-content').forEach(tab => {
-        tab.classList.add('hidden');
+        tab.classList.toggle('hidden', tab.id !== `tab-${tabName}`);
     });
 
-    document.querySelectorAll('.tab-btn').forEach(btn => {
-        btn.className = 'tab-btn px-4 py-2 rounded text-sm font-semibold transition text-gray-400 hover:bg-[#35373c]';
+    document.querySelectorAll('#sidebar a[data-tab]').forEach(link => {
+        if (link.dataset.tab !== tabName) {
+            link.removeAttribute('aria-current');
+            return;
+        }
+        link.setAttribute('aria-current', 'page');
+        $('topbarTitle').textContent = link.querySelector('.nav-icon').nextElementSibling.textContent;
+        const group = link.closest('.nav-group');
+        if (group) setGroupOpen(group, true);
     });
 
-    const activeTab = document.getElementById(`tab-${tabName}`);
-    if (activeTab) {
-        activeTab.classList.remove('hidden');
-    }
+    $('content').classList.toggle('is-frame', tabName.startsWith('plugin-'));
+    window.scrollTo(0, 0);
 
-    const activeBtn = document.getElementById(`btn-${tabName}`);
-    if (activeBtn) {
-        activeBtn.className = 'tab-btn px-4 py-2 rounded text-sm font-semibold transition bg-indigo-600 text-white';
-    }
-
-    if (tabName === 'plugins') {
-        loadPlugins();
-    }
-    if (tabName.startsWith('plugin-')) {
-        openPluginPage(tabName);
-    }
+    if (tabName === 'plugins') loadPlugins();
+    if (tabName.startsWith('plugin-')) openPluginPage(tabName);
 }
 
 // ---------------------------------------------------------------------
@@ -333,17 +497,11 @@ function switchTab(tabName) {
 // settings in its own Python code, the bot serves that schema, and the cards
 // and forms below are generated from it.
 
-function escapeHtml(value) {
-    return String(value ?? '').replace(/[&<>"']/g, c => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
-}
-
 // One form row, rendered according to the field's declared type.
 function renderPluginField(pluginId, field, value) {
     const inputId = `plg_${pluginId}_${field.key}`;
     const base = 'w-full bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white text-sm focus:outline-none focus:border-indigo-500 transition';
-    const label = `<label class="block text-xs font-bold text-gray-400 uppercase mb-1">${escapeHtml(field.label)}</label>`;
+    const label = `<label for="${inputId}" class="block text-xs font-bold text-gray-400 uppercase mb-1">${escapeHtml(field.label)}</label>`;
     const hint = field.description
         ? `<p class="text-[11px] text-gray-400 mt-1">${escapeHtml(field.description)}</p>`
         : '';
@@ -352,17 +510,14 @@ function renderPluginField(pluginId, field, value) {
     switch (field.type) {
         case 'bool':
             return `
-                <div class="flex items-center justify-between bg-[#1e1f22] p-3 rounded-lg border border-[#3f4147]">
-                    <div>
+                <label class="flex items-center justify-between gap-4 bg-[#1e1f22] p-3 rounded-lg border border-[#3f4147] cursor-pointer">
+                    <span class="min-w-0">
                         <span class="block text-xs font-bold text-gray-300 uppercase">${escapeHtml(field.label)}</span>
                         ${field.description ? `<span class="text-[10px] text-gray-400">${escapeHtml(field.description)}</span>` : ''}
-                    </div>
-                    <label class="relative inline-flex items-center cursor-pointer">
-                        <input type="checkbox" id="${inputId}" data-key="${escapeHtml(field.key)}" data-type="bool"
-                            ${value === true || value === 'true' ? 'checked' : ''} class="sr-only peer">
-                        <div class="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
-                    </label>
-                </div>`;
+                    </span>
+                    <input type="checkbox" id="${inputId}" data-key="${escapeHtml(field.key)}" data-type="bool"
+                        ${value === true || value === 'true' ? 'checked' : ''} class="switch">
+                </label>`;
 
         case 'select':
             input = `<select id="${inputId}" data-key="${escapeHtml(field.key)}" data-type="select" class="${base}">
@@ -377,11 +532,13 @@ function renderPluginField(pluginId, field, value) {
             break;
 
         case 'secret':
-            // Same reveal-on-hover treatment the other API key fields use.
-            input = `<input type="password" id="${inputId}" data-key="${escapeHtml(field.key)}" data-type="secret"
-                value="${escapeHtml(value)}" autocomplete="off"
-                onmouseenter="this.type='text'" onmouseleave="this.type='password'"
-                class="${base} font-mono">`;
+            input = `<div class="flex gap-2">
+                <input type="password" id="${inputId}" data-key="${escapeHtml(field.key)}" data-type="secret"
+                    value="${escapeHtml(value)}" autocomplete="off"
+                    class="${base.replace('w-full', 'flex-1 min-w-0')} font-mono">
+                <button type="button" data-reveal="${inputId}" aria-label="Show or hide ${escapeHtml(field.label)}"
+                    class="shrink-0 w-16 rounded border border-[#3f4147] bg-[#1e1f22] hover:bg-[#35373c] text-xs font-semibold text-gray-300 transition">Show</button>
+            </div>`;
             break;
 
         case 'slider':
@@ -398,6 +555,26 @@ function renderPluginField(pluginId, field, value) {
         case 'category':
         case 'role':
             input = guildPicker(inputId, field, value);
+            break;
+
+        case 'channels':
+        case 'categories':
+        case 'roles':
+            input = guildListPicker(inputId, field, value);
+            break;
+
+        case 'color':
+            input = `<div class="flex gap-2">
+                <input type="color" value="${escapeHtml(value || '#000000')}" aria-label="Pick: ${escapeHtml(field.label)}"
+                    oninput="$('${inputId}').value = this.value" class="color-swatch">
+                <input type="text" id="${inputId}" data-key="${escapeHtml(field.key)}" data-type="color" value="${escapeHtml(value)}"
+                    maxlength="7" placeholder="${escapeHtml(field.default || '#5865f2')}" spellcheck="false" oninput="syncColor(this)"
+                    class="${base.replace('w-full', 'w-32')} font-mono">
+            </div>`;
+            break;
+
+        case 'image':
+            input = imagePicker(pluginId, inputId, field, value);
             break;
 
         case 'int':
@@ -418,23 +595,177 @@ function renderPluginField(pluginId, field, value) {
 }
 
 
-// The home guild's channels, categories and roles. Fetched once per page: the
+// Settings that name a section are shown together, where the first of them is.
+function renderPluginFields(plugin, values) {
+    const groups = new Map();
+    (plugin.settings_schema || []).forEach((field, index) => {
+        const key = field.section ? `section ${field.section}` : index;
+        if (!groups.has(key)) groups.set(key, { title: field.section, html: '' });
+        groups.get(key).html += renderPluginField(plugin.id, field, values[field.key]);
+    });
+    return [...groups.values()].map(({ title, html }) => !title ? html : `
+        <fieldset class="settings-section">
+            <legend>${escapeHtml(title)}</legend>
+            <div class="space-y-4">${html}</div>
+        </fieldset>`).join('');
+}
+
+function syncColor(input) {
+    const match = /^#?([0-9a-f]{6})$/i.exec(input.value.trim());
+    if (match) input.previousElementSibling.value = `#${match[1]}`;
+}
+
+const SETTING_IMAGE_MAX_BYTES = 10 * 1024 * 1024;
+
+// A chosen picture waits on its field as `picked` until the form is saved.
+function imagePicker(pluginId, inputId, field, value) {
+    const button = 'rounded border border-[#3f4147] bg-[#1e1f22] hover:bg-[#35373c] px-3 py-1.5 text-xs font-semibold text-gray-300 transition';
+    const src = value
+        ? `${BOT_BASE}/api/plugins/image/${pluginId}/${field.key}?v=${encodeURIComponent(value)}${guildQuery(selectedGuild).replace('?', '&')}`
+        : '';
+    return `<div class="image-setting" data-key="${escapeHtml(field.key)}" data-type="image">
+        <img src="${escapeHtml(src)}" alt="Current picture" ${src ? '' : 'hidden'}>
+        <div class="flex flex-wrap gap-2">
+            <input type="file" id="${inputId}" accept="image/png,image/jpeg,image/gif,image/webp" class="hidden" onchange="pickSettingImage(this)">
+            <button type="button" onclick="$('${inputId}').click()" class="${button}"
+                aria-label="Choose an image for ${escapeHtml(field.label)}">Choose image</button>
+            <button type="button" onclick="showSettingImage(this.closest('.image-setting'), '')" class="${button}" data-remove ${src ? '' : 'hidden'}
+                aria-label="Remove the image of ${escapeHtml(field.label)}">Remove</button>
+        </div>
+        <p class="text-[11px] text-gray-400" role="status">PNG, JPEG, GIF or WebP, up to 10 MB.</p>
+    </div>`;
+}
+
+function showSettingImage(box, picked) {
+    box.picked = picked;
+    const img = box.querySelector('img');
+    img.hidden = !picked;
+    if (picked) img.src = picked;
+    else img.removeAttribute('src');
+    box.querySelector('[data-remove]').hidden = !picked;
+    box.querySelector('[role="status"]').textContent = picked ? 'Save the settings to use this image.' : 'Save the settings to remove the image.';
+}
+
+function pickSettingImage(input) {
+    const file = input.files[0];
+    // Cleared, so that choosing the same file again is noticed.
+    input.value = '';
+    if (!file) return;
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) {
+        DopplerUI.toast('Use a PNG, JPEG, GIF or WebP image.', 'error');
+        return;
+    }
+    if (file.size > SETTING_IMAGE_MAX_BYTES) {
+        DopplerUI.toast('This image is larger than 10 MB. Choose a smaller one.', 'error');
+        return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => showSettingImage(input.closest('.image-setting'), reader.result);
+    reader.onerror = () => DopplerUI.toast('This file could not be read.', 'error');
+    reader.readAsDataURL(file);
+}
+
+// The selected server's channels, categories and roles. Fetched once for each: the
 // settings forms are rendered synchronously from strings, so this has to be in
 // hand before they are built.
 let guildOptions = null;
 
 async function ensureGuildOptions() {
     if (guildOptions) return guildOptions;
+    const guild = selectedGuild;
+    let options;
     try {
-        const res = await fetch('/api/guild/options');
+        const res = await fetch(BOT_BASE + '/api/guild/options' + guildQuery(guild));
         const data = await res.json();
-        guildOptions = (res.ok && data.status === 'ok')
+        options = (res.ok && data.status === 'ok')
             ? data
             : { channels: [], categories: [], roles: [], unavailable: data.detail || data.message || 'unavailable' };
     } catch (e) {
-        guildOptions = { channels: [], categories: [], roles: [], unavailable: 'Could not reach the bot.' };
+        options = { channels: [], categories: [], roles: [], unavailable: 'Could not reach the bot.' };
     }
+    // Another server may have been selected in the meantime.
+    if (guild === selectedGuild) guildOptions = options;
     return guildOptions;
+}
+
+// What a server has of one kind, as [heading, [[id, name], ...]] groups.
+function guildChoices(type) {
+    if (type.startsWith('role')) return [['', guildOptions.roles.map(r => [r.id, `@${r.name}`])]];
+    if (type.startsWith('categor')) return [['', guildOptions.categories.map(c => [c.id, c.name])]];
+
+    // Channels read far better grouped the way Discord shows them.
+    const named = list => list.map(ch => [ch.id, `${ch.kind === 'voice' ? '🔊' : '#'} ${ch.name}`]);
+    const groups = guildOptions.categories.map(cat => [cat.name, named(guildOptions.channels.filter(ch => ch.category === cat.id))]);
+    const loose = guildOptions.channels.filter(ch => !ch.category);
+    if (loose.length) groups.unshift(['No category', named(loose)]);
+    return groups.filter(([, list]) => list.length);
+}
+
+function guildOptionTags(groups, selected = '') {
+    return groups.map(([heading, list]) => {
+        const options = list
+            .map(([id, name]) => `<option value="${id}" ${id === selected ? 'selected' : ''}>${escapeHtml(name)}</option>`)
+            .join('');
+        return heading ? `<optgroup label="${escapeHtml(heading)}">${options}</optgroup>` : options;
+    }).join('');
+}
+
+// Several channels, categories or roles: what is chosen, and a list to add from.
+function guildListPicker(inputId, field, value) {
+    const base = 'w-full bg-[#1e1f22] border border-[#3f4147] rounded p-2 text-white text-sm focus:outline-none focus:border-indigo-500 transition';
+    const ids = Array.isArray(value) ? value : [];
+    const attrs = `data-key="${escapeHtml(field.key)}" data-type="${field.type}"`;
+
+    if (!guildOptions || guildOptions.unavailable) {
+        const why = guildOptions && guildOptions.unavailable ? `List unavailable (${guildOptions.unavailable}). ` : '';
+        return `<input type="text" id="${inputId}" ${attrs} value="${escapeHtml(ids.join(', '))}" class="${base} font-mono">
+                <p class="text-[11px] text-amber-400 mt-1">${escapeHtml(why)}Enter the ids, separated by commas.</p>`;
+    }
+    return `<div>
+        <input type="hidden" ${attrs} value="${escapeHtml(ids.join(','))}">
+        <ul class="chips">${guildChips(field.type, ids)}</ul>
+        <select id="${inputId}" onchange="addGuildChoice(this)" class="${base}">${guildAddOptions(field.type, ids)}</select>
+    </div>`;
+}
+
+function guildChips(type, ids) {
+    const names = new Map(guildChoices(type).flatMap(([, list]) => list));
+    return ids.map(id => {
+        const name = names.get(id) || `${id} (no longer in the server)`;
+        return `<li>${escapeHtml(name)}<button type="button" data-id="${escapeHtml(id)}" onclick="removeGuildChoice(this)"
+            aria-label="Remove ${escapeHtml(name)}">×</button></li>`;
+    }).join('');
+}
+
+function guildAddOptions(type, ids) {
+    const left = guildChoices(type)
+        .map(([heading, list]) => [heading, list.filter(([id]) => !ids.includes(id))])
+        .filter(([, list]) => list.length);
+    const what = { channels: 'channel', categories: 'category', roles: 'role' }[type];
+    return `<option value="">${left.length ? `Add a ${what}...` : `No other ${type} to add`}</option>${guildOptionTags(left)}`;
+}
+
+function splitIds(text) {
+    return text.split(/[\s,]+/).filter(Boolean);
+}
+
+function setGuildChoices(select, change) {
+    const field = select.parentElement.querySelector('[data-key]');
+    const ids = change(splitIds(field.value));
+    field.value = ids.join(',');
+    select.previousElementSibling.innerHTML = guildChips(field.dataset.type, ids);
+    select.innerHTML = guildAddOptions(field.dataset.type, ids);
+}
+
+function addGuildChoice(select) {
+    const added = select.value;
+    if (added) setGuildChoices(select, ids => [...ids, added]);
+}
+
+function removeGuildChoice(button) {
+    const select = button.closest('ul').nextElementSibling;
+    setGuildChoices(select, ids => ids.filter(id => id !== button.dataset.id));
+    select.focus({ preventScroll: true });
 }
 
 // An id typed by hand is a chance to get it wrong and no way to notice. These
@@ -454,35 +785,13 @@ function guildPicker(inputId, field, value) {
                 ${why ? `<p class="text-[11px] text-amber-400 mt-1">Channel list unavailable (${escapeHtml(why)}) — enter the id.</p>` : ''}`;
     }
 
-    const chosen = [];
-    let body = '';
-
-    if (field.type === 'role') {
-        body = guildOptions.roles
-            .map(r => `<option value="${r.id}" ${r.id === current ? (chosen.push(1), 'selected') : ''}>@${escapeHtml(r.name)}</option>`)
-            .join('');
-    } else if (field.type === 'category') {
-        body = guildOptions.categories
-            .map(c => `<option value="${c.id}" ${c.id === current ? (chosen.push(1), 'selected') : ''}>${escapeHtml(c.name)}</option>`)
-            .join('');
-    } else {
-        // Channels read far better grouped the way Discord shows them.
-        const groups = guildOptions.categories.map(cat => [cat.name, guildOptions.channels.filter(ch => ch.category === cat.id)]);
-        const loose = guildOptions.channels.filter(ch => !ch.category);
-        if (loose.length) groups.unshift(['No category', loose]);
-
-        body = groups
-            .filter(([, list]) => list.length)
-            .map(([name, list]) => `<optgroup label="${escapeHtml(name)}">` + list
-                .map(ch => `<option value="${ch.id}" ${ch.id === current ? (chosen.push(1), 'selected') : ''}>` +
-                           `${ch.kind === 'voice' ? '🔊 ' : '# '}${escapeHtml(ch.name)}</option>`)
-                .join('') + '</optgroup>')
-            .join('');
-    }
+    const groups = guildChoices(field.type);
+    const known = groups.some(([, list]) => list.some(([id]) => id === current));
+    const body = guildOptionTags(groups, current);
 
     // A channel that has since been deleted must stay visible and selected,
     // rather than the form quietly reassigning the setting to whatever is first.
-    const stale = current && current !== '0' && !chosen.length
+    const stale = current && current !== '0' && !known
         ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)} — no longer in the server</option>`
         : '';
 
@@ -509,55 +818,97 @@ function togglePluginCard(pluginId) {
     }
 
     const chevron = document.getElementById(`plugin-chevron-${pluginId}`);
-    if (chevron) chevron.classList.toggle('rotate-90', opening);
+    if (chevron) {
+        chevron.classList.toggle('rotate-90', opening);
+        chevron.setAttribute('aria-expanded', String(opening));
+    }
 }
 
 function renderPluginCard(plugin) {
     const values = plugin.values || {};
-    const statusText = plugin.running
+    // A server besides the main one has its own switch and settings. The code is
+    // the whole bot's, so reloading and removing it stay with the main server.
+    const elsewhere = Boolean(selectedGuild);
+    const switchedOn = elsewhere ? plugin.active : plugin.enabled;
+    const statusText = elsewhere && (!plugin.active || !plugin.enabled)
+        ? '<span class="text-[10px] text-gray-500 font-semibold">● OFF HERE</span>'
+        : plugin.running
         ? '<span class="text-[10px] text-green-400 font-semibold">● RUNNING</span>'
-        : (plugin.enabled
+        : (plugin.enabled && needsPackages(plugin)
+            ? '<span class="text-[10px] text-amber-300 font-semibold">● NEEDS PACKAGES</span>'
+            : plugin.enabled
             ? '<span class="text-[10px] text-red-400 font-semibold">● FAILED</span>'
             : '<span class="text-[10px] text-gray-500 font-semibold">● DISABLED</span>');
 
     // Shown outside the collapsible body: a plugin that failed to load should
     // say so without the user having to open it first.
-    const error = plugin.error
-        ? `<p class="text-[11px] text-red-400 bg-red-500/10 border border-red-500/30 rounded p-2 font-mono mx-5 mb-4">${escapeHtml(plugin.error)}</p>`
+    const waiting = !plugin.running && plugin.enabled && needsPackages(plugin);
+    const error = plugin.error && !(waiting && plugin.error.startsWith('Needs Python packages'))
+        ? `<p class="text-[11px] text-red-400 bg-red-500/10 border border-red-500/30 rounded p-2 font-mono break-words mx-4 sm:mx-5 mb-4">${escapeHtml(plugin.error)}</p>`
+        : '';
+
+    const packages = needsPackages(plugin)
+        ? `<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-200 bg-amber-500/10 border border-amber-500/30 rounded p-3 mx-4 sm:mx-5 mb-4">
+               <span class="min-w-0 break-words">Needs Python packages: <span class="font-mono">${escapeHtml(plugin.packages_needed.join(', '))}</span></span>
+               ${IS_OWNER ? `<button type="button" onclick="reviewPackages('${plugin.id}', this)" data-run="plugin:${plugin.id}" data-act="packages"
+                   class="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-2 rounded transition">Review packages</button>`
+               : '<span class="shrink-0">An owner has to approve them.</span>'}
+           </div>`
         : '';
 
     // Settings are only readable while the plugin is running, since the schema
     // lives in the plugin's own code.
-    const fields = (plugin.settings_schema || [])
-        .map(f => renderPluginField(plugin.id, f, values[f.key]))
-        .join('');
+    const fields = renderPluginFields(plugin, values);
 
     const expandable = plugin.running && fields;
     const isOpen = expandable && expandedPlugins.has(plugin.id);
 
     const chevron = expandable
-        ? `<span id="plugin-chevron-${plugin.id}"
-               class="text-gray-500 text-xs mt-1.5 transition-transform duration-200 ${isOpen ? 'rotate-90' : ''}">▶</span>`
+        ? `<button type="button" id="plugin-chevron-${plugin.id}" aria-expanded="${Boolean(isOpen)}"
+               aria-label="Settings of ${escapeHtml(plugin.name)}"
+               class="shrink-0 self-start !min-h-0 text-gray-400 text-xs mt-1.5 transition-transform duration-200 ${isOpen ? 'rotate-90' : ''}">▶</button>`
         : '<span class="w-2"></span>';
 
     // A plugin with nothing to configure shouldn't look clickable.
-    const hint = plugin.running && !fields
+    const hint = plugin.secrets_withheld
+        ? '<span class="text-[10px] text-gray-400">· keys and passwords are only shown to an owner</span>'
+        : plugin.running && !fields && !elsewhere
         ? '<span class="text-[10px] text-gray-600">· no settings</span>'
         : '';
 
     const header = expandable
-        ? `class="flex items-start justify-between gap-4 p-5 cursor-pointer hover:bg-[#313338] transition rounded-lg"
+        ? `class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 p-4 sm:p-5 cursor-pointer hover:bg-[#313338] transition rounded-lg"
            onclick="togglePluginCard('${plugin.id}')"`
-        : 'class="flex items-start justify-between gap-4 p-5"';
+        : 'class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 p-4 sm:p-5"';
 
     const body = expandable
-        ? `<div id="plugin-body-${plugin.id}" class="${isOpen ? '' : 'hidden'} px-5 pb-5 space-y-4 border-t border-[#3f4147] pt-4">
+        ? `<div id="plugin-body-${plugin.id}" class="${isOpen ? '' : 'hidden'} px-4 sm:px-5 pb-5 space-y-4 border-t border-[#3f4147] pt-4">
                ${fields}
-               <button onclick="savePluginSettings('${plugin.id}')"
+               <button type="button" onclick="savePluginSettings('${plugin.id}', this)" data-run="settings:${plugin.id}" data-act="save"
                    class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-6 py-2 rounded transition shadow-md text-sm">
                    💾 Save settings
                </button>
            </div>`
+        : '';
+
+    const page = plugin.public_page;
+    const publicPage = !page ? '' : `
+        <div class="flex items-center justify-between gap-4 px-4 sm:px-5 py-3 border-t border-[#3f4147]">
+            <div class="min-w-0 text-xs text-gray-400">
+                <p class="font-semibold text-gray-200">🌐 Public page: ${escapeHtml(page.title)}</p>
+                ${page.on
+                    ? `<p class="mt-1 break-all"><a href="${escapeHtml(page.path)}" target="_blank" rel="noopener"
+                           class="text-indigo-400 hover:underline">${escapeHtml(location.origin + page.path)}</a></p>`
+                    : `<p class="mt-1">Off. ${IS_OWNER ? 'When on, anyone' : 'Only an owner can turn it on. Then anyone'} with the link can see it without logging in.</p>`}
+            </div>
+            ${IS_OWNER ? `<input type="checkbox" ${page.on ? 'checked' : ''} class="switch shrink-0"
+                data-run="public:${plugin.id}" data-act="public" aria-label="Public page of ${escapeHtml(plugin.name)}"
+                onchange="togglePublicPage('${plugin.id}', this)">` : ''}
+        </div>`;
+
+    const note = !elsewhere ? ''
+        : !plugin.per_server ? 'Only works in the main server.'
+        : !plugin.enabled ? 'Turned off for the whole bot. Turn it on in the main server first.'
         : '';
 
     return `
@@ -566,8 +917,8 @@ function renderPluginCard(plugin) {
             <div class="flex items-start gap-3">
                 ${chevron}
                 <span class="text-2xl leading-none">${escapeHtml(plugin.icon)}</span>
-                <div>
-                    <h3 class="text-white font-bold flex items-center gap-2">
+                <div class="min-w-0">
+                    <h3 class="text-white font-bold flex items-center gap-x-2 flex-wrap">
                         ${escapeHtml(plugin.name)}
                         <span class="text-[10px] text-gray-500 font-mono">v${escapeHtml(plugin.version)}</span>
                         ${statusText}
@@ -576,29 +927,33 @@ function renderPluginCard(plugin) {
                     <p class="text-[10px] text-gray-500 mt-1 font-mono">
                         ${escapeHtml(plugin.id)}${plugin.author ? ' · ' + escapeHtml(plugin.author) : ''} · ${escapeHtml(plugin.installed_from)} ${hint}
                     </p>
+                    ${note ? `<p class="text-[11px] text-amber-300 mt-1">${note}</p>` : ''}
                 </div>
             </div>
             <!-- The controls sit inside the clickable header, so their clicks
                  must not also open or close the card. -->
-            <div class="flex items-center gap-3 shrink-0" onclick="event.stopPropagation()">
-                ${plugin.installed_from !== 'local' ? `
-                <button onclick="uninstallPlugin('${plugin.id}')" title="Remove this plugin's files"
+            <div class="flex items-center justify-end gap-3 shrink-0" onclick="event.stopPropagation()">
+                ${IS_OWNER && plugin.installed_from !== 'local' && !elsewhere ? `
+                <button type="button" onclick="uninstallPlugin('${plugin.id}', this)" data-run="plugin:${plugin.id}" data-act="uninstall"
+                    title="Remove this plugin's files" aria-label="Uninstall ${escapeHtml(plugin.name)}"
                     class="bg-[#1e1f22] hover:bg-red-600/80 border border-[#3f4147] text-gray-300 hover:text-white px-3 py-1.5 rounded transition text-xs font-semibold">
                     🗑
                 </button>` : ''}
-                <button onclick="reloadPlugin('${plugin.id}')" title="Reload this plugin's code without restarting the bot"
+                ${elsewhere || !IS_OWNER ? '' : `<button type="button" onclick="reloadPlugin('${plugin.id}', this)" data-run="plugin:${plugin.id}" data-act="reload" title="Reload this plugin's code without restarting the bot"
                     class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 px-3 py-1.5 rounded transition text-xs font-semibold">
                     ♻️ Reload
-                </button>
-                <label class="relative inline-flex items-center cursor-pointer">
-                    <input type="checkbox" ${plugin.enabled ? 'checked' : ''}
-                        onchange="togglePlugin('${plugin.id}', this.checked)" class="sr-only peer">
-                    <div class="w-11 h-6 bg-gray-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-indigo-600"></div>
-                </label>
+                </button>`}
+                ${elsewhere && !(plugin.per_server && plugin.enabled) ? '' : `
+                <input type="checkbox" ${switchedOn ? 'checked' : ''} class="switch"
+                    data-run="plugin:${plugin.id}" data-act="toggle" aria-label="Enable ${escapeHtml(plugin.name)}"
+                    onchange="togglePlugin('${plugin.id}', this)">`}
             </div>
         </div>
+        ${packages}
         ${error}
+        <div data-update-slot="${plugin.id}"></div>
         ${body}
+        ${publicPage}
     </div>`;
 }
 
@@ -606,90 +961,195 @@ async function loadPlugins() {
     const list = document.getElementById('pluginsList');
     if (!list) return;
 
+    await serversReady;
+    const guild = selectedGuild;
+
     // The settings forms are built from strings in one pass, so the guild's
     // channels have to be in hand before that pass starts.
     await ensureGuildOptions();
 
     try {
-        const res = await fetch('/api/plugins');
-        const data = await res.json();
-
-        if (!res.ok) {
-            list.innerHTML = `<p class="text-xs text-red-400">${escapeHtml(data.detail || 'Could not reach the bot.')}</p>`;
-            return;
-        }
-
-        const plugins = data.plugins || [];
+        const plugins = (await api('GET', BOT_BASE + '/api/plugins' + guildQuery(guild))).plugins || [];
+        // Another server was selected meanwhile, and its list is on the way.
+        if (guild !== selectedGuild) return;
         list.innerHTML = plugins.length
             ? plugins.map(renderPluginCard).join('')
             : '<p class="text-xs text-gray-400">No plugins installed yet.</p>';
+        showUpdates();
+        checkForUpdates();
     } catch (e) {
-        list.innerHTML = '<p class="text-xs text-red-400">Error connecting to the server.</p>';
+        if (guild !== selectedGuild) return;
+        list.innerHTML = `<p class="text-xs text-red-400">${escapeHtml(e.message)}</p>`;
     }
 }
 
-async function rescanPlugins() {
+function rescanPlugins(button) {
+    DopplerUI.run(button, async () => {
+        await api('POST', BOT_BASE + '/api/plugins/rescan');
+        await loadPlugins();
+    }, { busy: 'Scanning...', done: 'Plugins folder scanned.' });
+}
+
+// Sends one change about a plugin, then redraws whatever it may have altered,
+// also when it failed: the list then says what state the plugin is in.
+async function changePlugin(action, body) {
+    let changed = false;
     try {
-        await fetch('/api/plugins/rescan', { method: 'POST' });
-    } catch (e) {
-        // loadPlugins() reports the failure to the user.
+        const result = await api('POST', `${BOT_BASE}/api/plugins/${action}`, body);
+        changed = true;
+        return result;
+    } finally {
+        // The catalogue and the installed list both show it; redraw the open one.
+        const browsing = IS_OWNER && !$('pluginBrowse').classList.contains('hidden');
+        await Promise.all([browsing ? loadCatalog() : loadPlugins(), loadPluginPages()]);
+        // New code can mean a new page, so an open one starts over.
+        if (changed && (action === 'install' || action === 'reload')) refreshPluginPage(body.plugin);
     }
-    loadPlugins();
 }
 
-async function togglePlugin(pluginId, enabled) {
-    try {
-        const res = await fetch('/api/plugins/toggle', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ plugin: pluginId, enabled })
-        });
-        if (!res.ok) {
-            const data = await res.json();
-            alert(`Failed to ${enabled ? 'enable' : 'disable'} ${pluginId}: ${data.detail || 'unknown error'}`);
-        }
-    } catch (e) {
-        alert('Error connecting to the server.');
-    }
-    loadPlugins();
-    loadPluginPages();
+function togglePlugin(pluginId, control) {
+    const enabled = control.checked;
+    DopplerUI.run(control, () => changePlugin('toggle', { plugin: pluginId, enabled, guild: selectedGuild }),
+        { done: `${pluginId} ${enabled ? 'enabled' : 'disabled'}${selectedGuild ? ` in ${selectedServerName()}` : ''}.` });
 }
 
-async function reloadPlugin(pluginId) {
-    try {
-        const res = await fetch('/api/plugins/reload', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ plugin: pluginId })
-        });
-        const data = await res.json();
-        alert(res.ok ? `${pluginId} reloaded.` : `Reload failed: ${data.detail || 'unknown error'}`);
-    } catch (e) {
-        alert('Error connecting to the server.');
-    }
-    loadPlugins();
-    loadPluginPages();
+function togglePublicPage(pluginId, control) {
+    const enabled = control.checked;
+    DopplerUI.run(control, () => changePlugin('public', { plugin: pluginId, enabled, guild: selectedGuild }),
+        { done: enabled ? 'The page is public. Share its link with anyone.' : 'The page is no longer public.' });
 }
 
-async function savePluginSettings(pluginId) {
+function reloadPlugin(pluginId, button) {
+    DopplerUI.run(button, () => changePlugin('reload', { plugin: pluginId }),
+        { busy: 'Reloading...', done: `${pluginId} reloaded.` });
+}
+
+function savePluginSettings(pluginId, button) {
     const values = {};
-    document.querySelectorAll(`[id^="plg_${pluginId}_"]`).forEach(el => {
-        const key = el.dataset.key;
-        if (!key) return;
-        values[key] = el.dataset.type === 'bool' ? el.checked : el.value;
+    const images = [];
+    document.querySelectorAll(`#plugin-body-${pluginId} [data-key]`).forEach(el => {
+        const { key, type } = el.dataset;
+        if (type === 'image') {
+            if (el.picked !== undefined) images.push(el);
+        } else if (['channels', 'categories', 'roles'].includes(type)) {
+            values[key] = splitIds(el.value);
+        } else {
+            values[key] = type === 'bool' ? el.checked : el.value;
+        }
+    });
+    const guild = selectedGuild;
+    const save = changed => api('POST', BOT_BASE + '/api/plugins/settings', { plugin: pluginId, values: changed, guild });
+
+    DopplerUI.run(button, async () => {
+        await save(values);
+        // Each on its own: together they could be too large for one request.
+        for (const box of images) {
+            const picked = box.picked;
+            await save({ [box.dataset.key]: picked });
+            if (box.picked !== picked) continue;
+            delete box.picked;
+            box.querySelector('[role="status"]').textContent = picked ? 'Image saved.' : 'Image removed.';
+        }
+    },
+        { busy: 'Saving...', done: `Settings saved${selectedGuild ? ` for ${selectedServerName()}` : ''}.` });
+}
+
+// ---------------------------------------------------------------------
+// PLUGIN UPDATES
+//
+// The broker compares what each source offers with what was installed from it.
+// An update replaces the files every bot uses, so only owners hear about it.
+
+const UPDATE_CHECK_EVERY = 60 * 60 * 1000;
+const UPDATE_CHECK_RETRY = 60 * 1000;
+
+// plugin id -> { source, version, changes, needs_api }
+let pluginUpdates = new Map();
+let updateCheckTimer;
+
+async function checkForUpdates() {
+    if (!IS_OWNER) return;
+    clearTimeout(updateCheckTimer);
+    let next = UPDATE_CHECK_EVERY;
+    try {
+        noteUpdates(await api('GET', BOT_BASE + '/api/plugins/catalog?cached=1'));
+    } catch (e) {
+        // Usually a bot that is still starting. Browse shows what is wrong with a source.
+        next = UPDATE_CHECK_RETRY;
+    }
+    clearTimeout(updateCheckTimer);
+    updateCheckTimer = setTimeout(checkForUpdates, next);
+}
+
+function noteUpdates(catalog) {
+    pluginUpdates = new Map((catalog.plugins || [])
+        .filter(entry => entry.update)
+        .map(entry => [entry.id, { ...entry.update, source: entry.source }]));
+    showUpdates();
+}
+
+function showUpdates() {
+    document.querySelectorAll('[data-update-slot]').forEach(slot => {
+        const update = pluginUpdates.get(slot.dataset.updateSlot);
+        slot.innerHTML = update ? updateNotice(slot.dataset.updateSlot, update) : '';
     });
 
-    try {
-        const res = await fetch('/api/plugins/settings', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ plugin: pluginId, values })
-        });
-        const data = await res.json();
-        alert(res.ok ? 'Settings saved.' : `Save failed: ${data.detail || 'unknown error'}`);
-    } catch (e) {
-        alert('Error connecting to the server.');
+    const link = document.querySelector('#sidebar a[data-tab="plugins"]');
+    let badge = link.querySelector('.nav-badge');
+    if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'nav-badge';
+        link.append(badge);
     }
+    const count = pluginUpdates.size;
+    badge.hidden = !count;
+    badge.innerHTML = count ? `${count}<span class="sr-only"> ${count === 1 ? 'update' : 'updates'} available</span>` : '';
+    DopplerUI.restore();
+}
+
+function updateNotice(pluginId, update) {
+    const changes = update.changes.map(entry => `
+        <div>
+            <p class="text-[11px] font-bold text-gray-300">Version ${escapeHtml(entry.version)}</p>
+            <ul class="list-disc pl-4 text-xs text-gray-300 space-y-0.5">
+                ${entry.changes.map(text => `<li class="break-words">${escapeHtml(text)}</li>`).join('')}
+            </ul>
+        </div>`).join('');
+
+    const action = update.needs_api
+        ? `<p class="text-xs text-amber-300">It needs plugin API ${escapeHtml(update.needs_api)}, which this Doppler does not have yet. Update Doppler first.</p>`
+        : `<button type="button" onclick="updatePlugin('${pluginId}', this)" data-run="plugin:${pluginId}" data-act="update"
+               title="Restarts this plugin for every bot that uses it"
+               class="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-1.5 rounded transition text-xs font-bold">
+               ⬆ Update
+           </button>`;
+
+    return `
+    <div class="mx-4 sm:mx-5 mb-4 sm:mb-5 p-3 rounded-lg border bg-indigo-500/10 border-indigo-500/30 flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+        <div class="min-w-0 space-y-2">
+            <p class="text-sm font-bold text-indigo-200">Version ${escapeHtml(update.version)} is available</p>
+            ${changes || '<p class="text-xs text-gray-400">Its source does not say what changed.</p>'}
+        </div>
+        ${action}
+    </div>`;
+}
+
+function updatePlugin(pluginId, button) {
+    const { source } = pluginUpdates.get(pluginId);
+    DopplerUI.run(button, async () => {
+        const data = await changePlugin('install', { source, plugin: pluginId });
+        // The new version may use Python packages an owner has not approved yet.
+        if (needsPackages(data)) {
+            reviewPackages(pluginId);
+            return data;
+        }
+        if (data.error) throw new Error(`${pluginId} was updated but failed to load:\n${data.error}`);
+        return data;
+    }, {
+        busy: 'Updating...',
+        done: data => `${pluginId} updated to version ${data.version}.`
+            + (needsPackages(data) ? ' It needs Python packages you have to approve before it starts.' : ''),
+    });
 }
 
 // ---------------------------------------------------------------------
@@ -700,19 +1160,14 @@ async function savePluginSettings(pluginId) {
 // the bot to the broker, which is the only component allowed to write them.
 
 function switchPluginView(view) {
-    document.querySelectorAll('.plugin-view').forEach(pane => pane.classList.add('hidden'));
-    document.querySelectorAll('.plugin-view-btn').forEach(btn => {
-        btn.className = 'plugin-view-btn px-3 py-1.5 rounded text-xs font-semibold transition text-gray-400 hover:bg-[#35373c]';
-    });
-
     const paneId = { installed: 'pluginInstalled', browse: 'pluginBrowse', sources: 'pluginSources' }[view];
-    const pane = document.getElementById(paneId);
-    if (pane) pane.classList.remove('hidden');
+    document.querySelectorAll('.plugin-view').forEach(pane => pane.classList.toggle('hidden', pane.id !== paneId));
+    pressOnly('#tab-plugins .seg-btn', `plgview-btn-${view}`);
 
-    const btn = document.getElementById(`plgview-btn-${view}`);
-    if (btn) btn.className = 'plugin-view-btn px-3 py-1.5 rounded text-xs font-semibold transition bg-indigo-600 text-white';
-
-    if (view === 'browse') loadCatalog();
+    if (view === 'browse') {
+        $('pluginCatalog').innerHTML = '<p class="text-xs text-gray-400">Loading catalogue...</p>';
+        loadCatalog();
+    }
     if (view === 'sources') loadPluginSources();
     if (view === 'installed') loadPlugins();
 }
@@ -728,16 +1183,20 @@ function renderCatalogEntry(entry) {
         ? `<span class="text-[10px] text-amber-400" title="This plugin runs a container of its own">📦 runs ${escapeHtml((entry.services || []).join(', '))}</span>`
         : '';
 
-    const action = entry.installed
-        ? `<button onclick="installPlugin('${entry.source}', '${entry.id}')"
+    // With an update, the notice below has the button for it.
+    const reinstall = entry.update ? ''
+        : `<button type="button" onclick="installPlugin(${jsArg(entry.source)}, '${entry.id}', this)" data-run="plugin:${entry.id}" data-act="install:${escapeHtml(entry.source)}"
                class="bg-[#1e1f22] hover:bg-[#35373c] border border-[#3f4147] text-gray-300 px-3 py-1.5 rounded transition text-xs font-semibold">
                ⬆ Reinstall
-           </button>
-           <button onclick="uninstallPlugin('${entry.id}')"
+           </button>`;
+
+    const action = entry.installed
+        ? `${reinstall}
+           <button type="button" onclick="uninstallPlugin('${entry.id}', this)" data-run="plugin:${entry.id}" data-act="uninstall"
                class="bg-red-600/80 hover:bg-red-600 text-white px-3 py-1.5 rounded transition text-xs font-semibold">
                🗑 Uninstall
            </button>`
-        : `<button onclick="installPlugin('${entry.source}', '${entry.id}')"
+        : `<button type="button" onclick="installPlugin(${jsArg(entry.source)}, '${entry.id}', this)" data-run="plugin:${entry.id}" data-act="install:${escapeHtml(entry.source)}"
                class="bg-indigo-600 hover:bg-indigo-500 text-white px-4 py-1.5 rounded transition text-xs font-bold">
                ⬇ Install
            </button>`;
@@ -747,11 +1206,12 @@ function renderCatalogEntry(entry) {
         : '';
 
     return `
-    <div class="bg-[#2b2d31] p-5 rounded-lg border border-[#3f4147] shadow-lg flex items-start justify-between gap-4">
+    <div class="bg-[#2b2d31] rounded-lg border border-[#3f4147] shadow-lg">
+    <div class="p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
         <div class="flex items-start gap-3">
             <span class="text-2xl leading-none">${escapeHtml(entry.icon || '🧩')}</span>
-            <div>
-                <h3 class="text-white font-bold flex items-center gap-2 flex-wrap">
+            <div class="min-w-0">
+                <h3 class="text-white font-bold flex items-center gap-x-2 flex-wrap">
                     ${escapeHtml(entry.name || entry.id)}
                     <span class="text-[10px] text-gray-500 font-mono">v${escapeHtml(entry.version || '?')}</span>
                     ${trustBadge(entry.trusted)}
@@ -764,107 +1224,115 @@ function renderCatalogEntry(entry) {
                 </p>
             </div>
         </div>
-        <div class="flex items-center gap-2 shrink-0">${action}</div>
+        <div class="flex items-center justify-end gap-2 shrink-0">${action}</div>
+    </div>
+    ${entry.update ? `<div data-update-slot="${entry.id}"></div>` : ''}
     </div>`;
 }
 
 async function loadCatalog() {
     const list = document.getElementById('pluginCatalog');
     if (!list) return;
-    list.innerHTML = '<p class="text-xs text-gray-400">Loading catalogue...</p>';
 
     try {
-        const res = await fetch('/api/plugins/catalog');
-        const data = await res.json();
-        if (!res.ok) {
-            list.innerHTML = `<p class="text-xs text-red-400">${escapeHtml(data.detail || 'Could not reach the broker.')}</p>`;
-            return;
-        }
+        const data = await api('GET', BOT_BASE + '/api/plugins/catalog');
 
         // A source that cannot be reached is reported rather than silently
         // dropped, so a typo in a repo name is visible.
         const errors = Object.entries(data.errors || {})
             .map(([name, message]) =>
-                `<p class="text-[11px] text-red-400 bg-red-500/10 border border-red-500/30 rounded p-2 font-mono">${escapeHtml(name)}: ${escapeHtml(message)}</p>`)
+                `<p class="text-[11px] text-red-400 bg-red-500/10 border border-red-500/30 rounded p-2 font-mono break-words">${escapeHtml(name)}: ${escapeHtml(message)}</p>`)
             .join('');
 
         const entries = (data.plugins || []).map(renderCatalogEntry).join('');
         list.innerHTML = errors + (entries || '<p class="text-xs text-gray-400">No plugins offered by the configured sources.</p>');
+        noteUpdates(data);
     } catch (e) {
-        list.innerHTML = '<p class="text-xs text-red-400">Error connecting to the server.</p>';
+        list.innerHTML = `<p class="text-xs text-red-400">${escapeHtml(e.message)}</p>`;
     }
 }
 
-async function installPlugin(source, pluginId) {
-    if (!confirm(`Install "${pluginId}" from "${source}"?\n\nThis runs someone else's code inside your bot.`)) return;
-
-    try {
-        const res = await fetch('/api/plugins/install', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ source, plugin: pluginId })
-        });
-        const data = await res.json();
-        if (!res.ok) {
-            alert(`Install failed: ${data.detail || 'unknown error'}`);
-        } else if (data.error) {
-            alert(`${pluginId} was installed but failed to load:\n\n${data.error}`);
-        } else {
-            alert(`${pluginId} installed${data.running ? ' and running' : ''}.`);
-        }
-    } catch (e) {
-        alert('Error connecting to the server.');
-    }
-    loadCatalog();
-    loadPluginPages();
+function refreshCatalog(button) {
+    DopplerUI.run(button, loadCatalog, { busy: 'Refreshing...' });
 }
 
-async function uninstallPlugin(pluginId) {
-    if (!confirm(`Uninstall "${pluginId}"?\n\nIts files and any containers it started are removed. Its saved settings are kept.`)) return;
+async function installPlugin(source, pluginId, button) {
+    if (!await DopplerUI.confirm({
+        title: `Install ${pluginId} from ${source}?`,
+        text: "This runs someone else's code inside your bot.",
+        action: 'Install',
+    })) return;
 
-    try {
-        const res = await fetch('/api/plugins/uninstall', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ plugin: pluginId })
-        });
-        const data = await res.json();
-        if (!res.ok) alert(`Uninstall failed: ${data.detail || 'unknown error'}`);
-    } catch (e) {
-        alert('Error connecting to the server.');
-    }
-    // Called from both the catalogue and the installed list, so refresh
-    // whichever pane is actually on screen.
-    if (!document.getElementById('pluginBrowse').classList.contains('hidden')) {
-        loadCatalog();
-    } else {
-        loadPlugins();
-    }
-    loadPluginPages();
+    DopplerUI.run(button, async () => {
+        const data = await changePlugin('install', { source, plugin: pluginId });
+        if (needsPackages(data)) reviewPackages(pluginId);
+        else if (data.error) throw new Error(`${pluginId} was installed but failed to load:\n${data.error}`);
+        return data;
+    }, { busy: 'Installing...', done: data => `${pluginId} installed${needsPackages(data) ? '. It needs Python packages'
+        : data.running ? ' and running' : ''}.` });
+}
+
+function needsPackages(plugin) {
+    return Boolean(plugin.packages_needed && plugin.packages_needed.length);
+}
+
+// Shows which Python packages a plugin needs, and installs them if approved.
+// Without a button, the messages at the top say what is going on.
+async function reviewPackages(pluginId, button = null) {
+    const plan = await DopplerUI.run(button,
+        () => api('GET', `${BOT_BASE}/api/plugins/packages?plugin=${encodeURIComponent(pluginId)}`), { busy: 'Checking...' });
+    if (!plan) return;
+
+    if (!await DopplerUI.confirm({
+        title: `Install Python packages for ${pluginId}?`,
+        text: "They come from PyPI, and their code runs inside your bot like the plugin's own.\n\n"
+            + plan.packages.map(p => `• ${p.name} ${p.version}${p.requested ? '' : ' (needed by the others)'}${p.summary ? `: ${p.summary}` : ''}`).join('\n'),
+        action: 'Approve and install',
+    })) return;
+
+    if (!button) DopplerUI.toast(`Installing packages for ${pluginId}...`);
+    await DopplerUI.run(button, async () => {
+        const data = await changePlugin('packages/approve', { plugin: pluginId, fingerprint: plan.fingerprint });
+        if (data.error && !data.restart_needed) throw new Error(`The packages were installed, but ${pluginId} failed to load:\n${data.error}`);
+        return data;
+    }, {
+        busy: 'Installing...',
+        done: data => data.restart_needed ? 'Packages installed. Restart the bot to use the new versions.'
+            : `Packages installed${data.running ? ` and ${pluginId} is running` : ''}.`,
+    });
+}
+
+async function uninstallPlugin(pluginId, button) {
+    if (!await DopplerUI.confirm({
+        title: `Uninstall ${pluginId}?`,
+        text: 'Its files and any containers it started are removed, for every bot. Its saved settings are kept.',
+        action: 'Uninstall',
+        danger: true,
+    })) return;
+
+    DopplerUI.run(button, () => changePlugin('uninstall', { plugin: pluginId }),
+        { busy: 'Uninstalling...', done: `${pluginId} uninstalled.` });
 }
 
 function renderSourceRow(source, installedCount) {
     return `
-    <div class="bg-[#2b2d31] p-4 rounded-lg border border-[#3f4147] flex items-center justify-between gap-4">
-        <div>
-            <h4 class="text-white font-bold text-sm flex items-center gap-2">
+    <div class="bg-[#2b2d31] p-4 rounded-lg border border-[#3f4147] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="min-w-0">
+            <h4 class="text-white font-bold text-sm flex items-center gap-x-2 flex-wrap">
                 ${escapeHtml(source.label || source.name)} ${trustBadge(source.trusted)}
             </h4>
-            <p class="text-[11px] text-gray-400 mt-1 font-mono">
+            <p class="text-[11px] text-gray-400 mt-1 font-mono break-words">
                 ${escapeHtml(source.repo)} · ${escapeHtml(source.branch)}
                 ${installedCount ? `· ${installedCount} installed` : ''}
             </p>
         </div>
-        <div class="flex items-center gap-3 shrink-0">
+        <div class="flex items-center justify-between sm:justify-end gap-3 shrink-0">
             <label class="flex items-center gap-2 cursor-pointer" title="Trusted sources may run sidecar containers">
                 <span class="text-[10px] text-gray-400 uppercase font-bold">Trusted</span>
-                <span class="relative inline-flex items-center">
-                    <input type="checkbox" ${source.trusted ? 'checked' : ''}
-                        onchange="setSourceTrust('${source.name}', this.checked)" class="sr-only peer">
-                    <span class="w-11 h-6 bg-gray-700 rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-green-600"></span>
-                </span>
+                <input type="checkbox" ${source.trusted ? 'checked' : ''} class="switch"
+                    data-run="source:${escapeHtml(source.name)}" data-act="trust" onchange="setSourceTrust(${jsArg(source.name)}, this)">
             </label>
-            <button onclick="removePluginSource('${source.name}')"
+            <button type="button" onclick="removePluginSource(${jsArg(source.name)}, this)" data-run="source:${escapeHtml(source.name)}" data-act="remove"
                 class="bg-[#1e1f22] hover:bg-red-600/80 border border-[#3f4147] text-gray-300 hover:text-white px-3 py-1.5 rounded transition text-xs font-semibold">
                 Remove
             </button>
@@ -877,13 +1345,7 @@ async function loadPluginSources() {
     if (!list) return;
 
     try {
-        const res = await fetch('/api/plugins/sources');
-        const data = await res.json();
-        if (!res.ok) {
-            list.innerHTML = `<p class="text-xs text-red-400">${escapeHtml(data.detail || 'Could not reach the broker.')}</p>`;
-            return;
-        }
-
+        const data = await api('GET', BOT_BASE + '/api/plugins/sources');
         const installed = data.installed || {};
         const counts = {};
         Object.values(installed).forEach(entry => {
@@ -892,73 +1354,60 @@ async function loadPluginSources() {
 
         const rows = (data.sources || []).map(s => renderSourceRow(s, counts[s.name] || 0)).join('');
         list.innerHTML = rows || '<p class="text-xs text-gray-400">No sources configured.</p>';
+        DopplerUI.restore();
     } catch (e) {
-        list.innerHTML = '<p class="text-xs text-red-400">Error connecting to the server.</p>';
+        list.innerHTML = `<p class="text-xs text-red-400">${escapeHtml(e.message)}</p>`;
     }
 }
 
-async function addPluginSource() {
-    const name = document.getElementById('source-name').value.trim();
-    const repo = document.getElementById('source-repo').value.trim();
-    const branch = document.getElementById('source-branch').value.trim() || 'main';
+function addPluginSource(event) {
+    event.preventDefault();
+    const name = $('source-name').value.trim();
+    const repo = $('source-repo').value.trim();
+    const branch = $('source-branch').value.trim() || 'main';
 
-    if (!name || !repo) {
-        alert('A short name and an owner/repository are both required.');
+    DopplerUI.run(event.target.querySelector('[type="submit"]'), async () => {
+        if (!name || !repo) throw new Error('A short name and an owner/repository are both required.');
+        await api('POST', BOT_BASE + '/api/plugins/sources/add', { name, repo, branch, label: name });
+        $('source-name').value = '';
+        $('source-repo').value = '';
+        await loadPluginSources();
+    }, { busy: 'Adding...', done: `Source ${name} added.` });
+}
+
+async function setSourceTrust(name, control) {
+    const trusted = control.checked;
+    if (trusted && !await DopplerUI.confirm({
+        title: `Trust ${name}?`,
+        text: 'Plugins from a trusted source may start containers of their own and add pages to this dashboard.',
+        action: 'Trust source',
+    })) {
+        control.checked = false;
         return;
     }
 
-    try {
-        const res = await fetch('/api/plugins/sources/add', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, repo, branch, label: name })
-        });
-        const data = await res.json();
-        if (!res.ok) {
-            alert(`Could not add the source: ${data.detail || 'unknown error'}`);
-        } else {
-            document.getElementById('source-name').value = '';
-            document.getElementById('source-repo').value = '';
+    DopplerUI.run(control, async () => {
+        try {
+            await api('POST', BOT_BASE + '/api/plugins/sources/trust', { name, trusted });
+        } finally {
+            // Trust decides whether its plugins may have pages.
+            await Promise.all([loadPluginSources(), loadPluginPages()]);
         }
-    } catch (e) {
-        alert('Error connecting to the server.');
-    }
-    loadPluginSources();
+    }, { done: `${name} is ${trusted ? 'now' : 'no longer'} trusted.` });
 }
 
-async function setSourceTrust(name, trusted) {
-    if (trusted && !confirm(
-        `Mark "${name}" as trusted?\n\nPlugins from a trusted source are allowed to start containers of their own.`
-    )) {
-        loadPluginSources();
-        return;
-    }
+async function removePluginSource(name, button) {
+    if (!await DopplerUI.confirm({
+        title: `Remove the source ${name}?`,
+        text: 'Plugins already installed from it stay, but stop being trusted.',
+        action: 'Remove source',
+        danger: true,
+    })) return;
 
-    try {
-        await fetch('/api/plugins/sources/trust', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, trusted })
-        });
-    } catch (e) {
-        alert('Error connecting to the server.');
-    }
-    loadPluginSources();
-}
-
-async function removePluginSource(name) {
-    if (!confirm(`Remove the source "${name}"?\n\nPlugins already installed from it stay, but stop being trusted.`)) return;
-
-    try {
-        await fetch('/api/plugins/sources/remove', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ name, trusted: false })
-        });
-    } catch (e) {
-        alert('Error connecting to the server.');
-    }
-    loadPluginSources();
+    DopplerUI.run(button, async () => {
+        await api('POST', BOT_BASE + '/api/plugins/sources/remove', { name, trusted: false });
+        await Promise.all([loadPluginSources(), loadPluginPages()]);
+    }, { busy: 'Removing...', done: `Source ${name} removed.` });
 }
 
 // ---------------------------------------------------------------------
@@ -1075,7 +1524,7 @@ async function loadProviderModels(section, providerId) {
     };
 
     try {
-        const res = await fetch(`/api/providers/models?provider=${encodeURIComponent(providerId)}`);
+        const res = await fetch(`${BOT_BASE}/api/providers/models?provider=${encodeURIComponent(providerId)}`);
         const data = await res.json();
         if (!res.ok || data.status !== 'ok') {
             fail(data.detail || data.message || 'Could not list the models.');
@@ -1125,14 +1574,14 @@ function renderProviderSection(spec, state, currentId) {
     <div class="space-y-4 pb-5 border-b border-[#3f4147] last:border-0">
         <h4 class="text-sm font-bold text-white">${escapeHtml(spec.title)}</h4>
         <div>
-            <label class="block text-xs font-bold text-gray-400 uppercase mb-1.5">Provider</label>
+            <label for="prov_${spec.section}_provider" class="block text-xs font-bold text-gray-400 uppercase mb-1.5">Provider</label>
             <select id="prov_${spec.section}_provider" onchange="switchProvider('${spec.section}')"
                 class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white text-sm focus:outline-none focus:border-indigo-500 transition">
                 ${options}
             </select>
         </div>
         <div>
-            <label class="block text-xs font-bold text-gray-400 uppercase mb-1.5">Model</label>
+            <label for="prov_${spec.section}_model" class="block text-xs font-bold text-gray-400 uppercase mb-1.5">Model</label>
             <select id="prov_${spec.section}_model"
                 class="w-full bg-[#1e1f22] border border-[#3f4147] rounded-lg p-2.5 text-white text-sm focus:outline-none focus:border-indigo-500 transition">
                 <option value="">Loading...</option>
@@ -1140,7 +1589,7 @@ function renderProviderSection(spec, state, currentId) {
             <p id="prov_${spec.section}_model_note" class="text-[11px] text-gray-400 mt-1"></p>
         </div>
         <div>
-            <label class="block text-xs font-bold text-gray-400 uppercase mb-1.5">
+            <label for="prov_${spec.section}_key" class="block text-xs font-bold text-gray-400 uppercase mb-1.5">
                 ${escapeHtml(provider.keyLabel)}
                 ${configured[provider.key]
                     ? '<span class="text-[10px] text-green-400 font-semibold ml-1">✓ set</span>'
@@ -1152,7 +1601,7 @@ function renderProviderSection(spec, state, currentId) {
             ${providerGuide(provider)}
         </div>
         ${otherNote}
-        <button onclick="saveProviders('${spec.section}')"
+        <button type="button" onclick="saveProviders('${spec.section}', this)"
             class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-6 py-2 rounded transition shadow-md text-sm">
             💾 Save
         </button>
@@ -1181,7 +1630,7 @@ async function loadProviders() {
     if (!host) return;
 
     try {
-        const res = await fetch('/api/providers');
+        const res = await fetch(BOT_BASE + '/api/providers');
         const data = await res.json();
         if (!res.ok) {
             host.innerHTML = `<p class="text-xs text-red-400">${escapeHtml(data.detail || 'Could not reach the broker.')}</p>`;
@@ -1200,7 +1649,7 @@ async function loadProviders() {
     }
 }
 
-async function saveProviders(section) {
+function saveProviders(section, button) {
     const spec = PROVIDER_SECTIONS.find(s => s.section === section);
     if (!spec) return;
 
@@ -1219,47 +1668,11 @@ async function saveProviders(section) {
     const modelField = document.getElementById(`prov_${section}_model`);
     if (modelField && !modelField.disabled) values[provider.modelKey] = modelField.value;
 
-    try {
-        const res = await fetch('/api/providers', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ section, values })
-        });
-        const data = await res.json();
-        alert(res.ok ? 'Provider settings saved.' : `Save failed: ${data.detail || 'unknown error'}`);
-    } catch (e) {
-        alert('Error connecting to the server.');
-    }
-    loadProviders();
+    DopplerUI.run(button, async () => {
+        await api('POST', BOT_BASE + '/api/providers', { section, values });
+        await loadProviders();
+    }, { busy: 'Saving...', done: 'Provider settings saved.' });
 }
-
-// ---------------------------------------------------------------------
-// USER MENU
-
-function toggleUserMenu(event) {
-    event.stopPropagation();
-    const menu = document.getElementById('userMenu');
-    if (!menu) return;
-
-    const opening = menu.classList.contains('hidden');
-    menu.classList.toggle('hidden', !opening);
-
-    const chevron = document.getElementById('userMenuChevron');
-    if (chevron) chevron.classList.toggle('rotate-180', opening);
-}
-
-function closeUserMenu() {
-    const menu = document.getElementById('userMenu');
-    if (menu) menu.classList.add('hidden');
-    const chevron = document.getElementById('userMenuChevron');
-    if (chevron) chevron.classList.remove('rotate-180');
-}
-
-// A menu that only closes by clicking the button again is a nuisance.
-document.addEventListener('click', closeUserMenu);
-document.addEventListener('keydown', e => {
-    if (e.key === 'Escape') closeUserMenu();
-});
 
 // ---------------------------------------------------------------------
 // PLUGIN PAGES
@@ -1274,7 +1687,7 @@ document.addEventListener('keydown', e => {
 // Everything it needs goes through postMessage to the shim below, which only
 // ever forwards to that plugin's own endpoints.
 
-const pluginFrames = new Map();   // iframe element -> plugin id
+const pluginFrames = new Map();   // iframe element -> { id: plugin id, guild: server it was opened for }
 
 // Injected ahead of the plugin's own HTML.
 const PLUGIN_PAGE_SHIM = `<script>
@@ -1302,7 +1715,8 @@ const PLUGIN_PAGE_SHIM = `<script>
     }
 
     window.doppler = {
-        // Call one of this plugin's own declared endpoints.
+        // Call one of this plugin's own declared endpoints. A File or Blob as
+        // the body is sent as it is, anything else as JSON.
         call: function (method, path, body) {
             return request({ __doppler: 'call', method: method, path: path, body: body });
         },
@@ -1310,6 +1724,16 @@ const PLUGIN_PAGE_SHIM = `<script>
         // it comes from the host rather than each plugin serving its own copy.
         bot: function () {
             return request({ __doppler: 'bot' });
+        },
+        // The server whose settings the page is showing. Calls to the plugin's
+        // endpoints are already about it.
+        server: function () {
+            return request({ __doppler: 'server' });
+        },
+        // Who is signed in to the dashboard. For showing: the plugin's endpoints
+        // are told by the dashboard itself, not by the page.
+        user: function () {
+            return request({ __doppler: 'user' });
         }
     };
 })();
@@ -1317,22 +1741,35 @@ const PLUGIN_PAGE_SHIM = `<script>
 
 window.addEventListener('message', async event => {
     const msg = event.data;
-    if (!msg || (msg.__doppler !== 'call' && msg.__doppler !== 'bot')) return;
+    if (!msg || !['call', 'bot', 'server', 'user'].includes(msg.__doppler)) return;
 
     // A sandboxed frame's origin is the string "null", so it proves nothing.
     // Identify the sender by its window instead: that cannot be forged.
-    let pluginId = null;
-    for (const [frame, id] of pluginFrames) {
-        if (frame.contentWindow === event.source) { pluginId = id; break; }
+    let owner = null;
+    for (const [frame, entry] of pluginFrames) {
+        if (frame.contentWindow === event.source) { owner = entry; break; }
     }
-    if (!pluginId) return;
+    if (!owner) return;
 
     const reply = (result, error) =>
         event.source.postMessage({ __doppler: 'reply', id: msg.id, result, error }, '*');
 
+    if (msg.__doppler === 'server') {
+        const server = botServers.find(s => owner.guild ? s.id === owner.guild : s.is_home);
+        if (server) reply({ id: server.id, name: server.name, is_main: server.is_home });
+        else reply(null, 'The bot is not connected to a server yet.');
+        return;
+    }
+
+    if (msg.__doppler === 'user') {
+        const { userId, userName, role } = document.body.dataset;
+        reply(userId ? { id: userId, name: userName, role } : null);
+        return;
+    }
+
     if (msg.__doppler === 'bot') {
         try {
-            const res = await fetch('/api/bot-info');
+            const res = await fetch(BOT_BASE + '/api/bot-info');
             const data = await res.json().catch(() => ({}));
             // Without this a 404 resolves as if it were the bot's identity, and
             // the page silently renders its placeholder instead of reporting.
@@ -1353,10 +1790,14 @@ window.addEventListener('message', async event => {
     try {
         // Confined to this plugin's own endpoints — the frame cannot name
         // another plugin, let alone a dashboard route.
-        const res = await fetch(`/api/plugin/${pluginId}${path}`, {
+        const res = await fetch(`${BOT_BASE}/api/plugin/${owner.id}${path}`, {
             method: (msg.method || 'GET').toUpperCase(),
-            headers: msg.body === undefined ? {} : { 'Content-Type': 'application/json' },
-            body: msg.body === undefined ? undefined : JSON.stringify(msg.body),
+            headers: {
+                ...(msg.body === undefined ? {}
+                    : { 'Content-Type': msg.body instanceof Blob ? msg.body.type || 'application/octet-stream' : 'application/json' }),
+                ...(owner.guild ? { 'X-Doppler-Guild': owner.guild } : {}),
+            },
+            body: msg.body === undefined || msg.body instanceof Blob ? msg.body : JSON.stringify(msg.body),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) reply(null, data.detail || data.message || `HTTP ${res.status}`);
@@ -1366,90 +1807,265 @@ window.addEventListener('message', async event => {
     }
 });
 
+// Which groups the operator closed, remembered by this browser.
+const CLOSED_GROUPS_KEY = 'doppler.closedGroups';
+
+function closedGroups() {
+    try {
+        return new Set(JSON.parse(localStorage.getItem(CLOSED_GROUPS_KEY)) || []);
+    } catch (e) {
+        return new Set();
+    }
+}
+
+function setGroupOpen(group, open) {
+    group.firstElementChild.setAttribute('aria-expanded', String(open));
+    group.lastElementChild.hidden = !open;
+}
+
+function pageGroups(pages) {
+    const groups = new Map();
+    pages.forEach(page => {
+        const author = (page.author || '').trim();
+        const name = author ? `${author}'s Plugins` : 'Other Plugins';
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name).push(page);
+    });
+    return groups;
+}
+
+function renderPluginNav(pages) {
+    const closed = closedGroups();
+    const nav = $('pluginNav');
+    nav.innerHTML = '';
+
+    for (const [name, members] of pageGroups(pages)) {
+        const group = document.createElement('div');
+        group.className = 'nav-group';
+        group.innerHTML = `
+            <button type="button"><span>${escapeHtml(name)}</span><span class="nav-chevron" aria-hidden="true">▶</span></button>
+            <div>${members.map(page => `
+                <a href="#plugin-${escapeHtml(page.plugin)}" data-tab="plugin-${escapeHtml(page.plugin)}" class="nav-link">
+                    <span class="nav-icon" aria-hidden="true">${escapeHtml(page.icon)}</span><span>${escapeHtml(page.title)}</span>
+                </a>`).join('')}
+            </div>`;
+        // innerHTML leaves whitespace around these two, not other elements.
+        const [button, links] = group.children;
+        links.id = `nav-group-${nav.children.length}`;
+        button.setAttribute('aria-controls', links.id);
+        button.addEventListener('click', () => {
+            const open = links.hidden;
+            setGroupOpen(group, open);
+            const names = closedGroups();
+            if (open) names.delete(name);
+            else names.add(name);
+            try {
+                localStorage.setItem(CLOSED_GROUPS_KEY, JSON.stringify([...names]));
+            } catch (e) {
+                // Without storage the group is only closed until a reload.
+            }
+        });
+        setGroupOpen(group, !closed.has(name));
+        nav.appendChild(group);
+    }
+}
+
+let pluginPagesRetry;
+
 async function loadPluginPages() {
+    clearTimeout(pluginPagesRetry);
+    const guild = selectedGuild;
     let pages;
     try {
-        const res = await fetch('/api/plugin-pages');
-        if (!res.ok) return;
-        pages = (await res.json()).pages || [];
+        pages = (await api('GET', BOT_BASE + '/api/plugin-pages' + guildQuery(guild))).pages || [];
+        if (guild !== selectedGuild) return;
     } catch (e) {
+        if (guild !== selectedGuild) return;
+        // Usually a bot that is still starting. Its pages appear once it answers.
+        pluginPagesRetry = setTimeout(loadPluginPages, 5000);
         return;
     }
 
-    // Disabling or uninstalling a plugin has to take its tab with it, or the
-    // dashboard keeps offering a page that no longer answers.
+    // Disabling or uninstalling a plugin has to take its page with it, or the
+    // dashboard keeps offering one that no longer answers.
     const live = new Set(pages.map(p => p.plugin));
-    let closedActive = false;
-
-    document.querySelectorAll('[data-plugin-page]').forEach(el => {
-        if (live.has(el.dataset.pluginPage)) return;
-        if (el.classList.contains('tab-content') && !el.classList.contains('hidden')) closedActive = true;
-        if (el.dataset.frame) pluginFrames.delete(el.querySelector('iframe'));
-        el.remove();
+    document.querySelectorAll('.tab-content[data-plugin]').forEach(pane => {
+        if (live.has(pane.dataset.plugin)) return;
+        pluginFrames.delete(pane.querySelector('iframe'));
+        pane.remove();
     });
 
-    pages.forEach(mountPageAsTab);
+    pages.forEach(page => {
+        const existing = $(`tab-plugin-${page.plugin}`);
+        if (existing) {
+            updatePane(existing, page);
+            return;
+        }
+        const pane = document.createElement('div');
+        pane.id = `tab-plugin-${page.plugin}`;
+        pane.className = 'tab-content hidden';
+        pane.dataset.plugin = page.plugin;
+        updatePane(pane, page);
+        $('content').appendChild(pane);
+    });
 
-    if (closedActive) switchTab('stats');
+    renderPluginNav(pages);
+    pluginPagesKnown = true;
+
+    // Open the page the address asked for, or leave one that is gone. A tab
+    // that is already open only needs its link marked again.
+    const current = document.querySelector('.tab-content:not(.hidden)');
+    if (current && current.id === `tab-${location.hash.slice(1)}` && current.dataset.plugin) {
+        const link = document.querySelector(`#sidebar a[data-tab="${location.hash.slice(1)}"]`);
+        link.setAttribute('aria-current', 'page');
+        setGroupOpen(link.closest('.nav-group'), true);
+        openPluginPage(`plugin-${current.dataset.plugin}`);
+    } else if (location.hash.startsWith('#plugin-')) {
+        openTabFromAddress();
+    }
 }
 
-// Each page gets a top-level tab of its own.
-function mountPageAsTab(page) {
-    const settingsBtn = document.getElementById('btn-settings');
-    const navBar = settingsBtn ? settingsBtn.parentElement : null;
-    const main = document.querySelector('main');
-    if (!navBar || !main) return;
-
-    const tabName = `plugin-${page.plugin}`;
-    if (document.getElementById(`tab-${tabName}`)) return;
-
-    const btn = document.createElement('button');
-    btn.id = `btn-${tabName}`;
-    btn.className = 'tab-btn px-4 py-2 rounded text-sm font-semibold transition text-gray-400 hover:bg-[#35373c]';
-    btn.textContent = `${page.icon} ${page.title}`;
-    btn.dataset.pluginPage = page.plugin;
-    btn.addEventListener('click', () => switchTab(tabName));
-    navBar.insertBefore(btn, settingsBtn);
-
-    const pane = document.createElement('div');
-    pane.id = `tab-${tabName}`;
-    pane.className = 'tab-content hidden';
-    pane.dataset.plugin = page.plugin;
-    pane.dataset.pluginPage = page.plugin;
-    pane.innerHTML = '<p class="text-xs text-gray-400">Loading...</p>';
-    main.appendChild(pane);
+function updatePane(pane, page) {
+    pane.dataset.title = page.title;
+    pane.dataset.ui = page.ui ? '1' : '';
+    setPageAvailable(pane, page);
+    if (pane.dataset.revision && page.revision && pane.dataset.revision !== page.revision) offerRefresh(pane);
 }
+
+// Someone else, or another bot's dashboard, may update a plugin while its page
+// is open here. The page is not swapped by itself: it may hold unsaved work.
+function offerRefresh(pane) {
+    if (pane.querySelector('.page-notice') || !pane.querySelector('iframe')) return;
+    const notice = document.createElement('div');
+    notice.className = 'page-notice';
+    notice.setAttribute('role', 'status');
+    notice.innerHTML = `<p>${escapeHtml(pane.dataset.title)} was updated. Refreshing discards anything unsaved on this page.</p>
+        <button type="button" class="shrink-0 bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-1.5 rounded transition text-xs">Refresh</button>`;
+    notice.querySelector('button').addEventListener('click', () => refreshPluginPage(pane.dataset.plugin));
+    // Before the frame: moving the frame itself would load it again.
+    pane.prepend(notice);
+}
+
+function refreshPluginPage(pluginId) {
+    const pane = $(`tab-plugin-${pluginId}`);
+    if (!pane) return;
+    resetPluginPage(pane);
+    if (!pane.classList.contains('hidden')) openPluginPage(`plugin-${pluginId}`);
+}
+
+function watchPluginPages() {
+    const look = async () => {
+        if (document.hidden || !pluginFrames.size) return;
+        const guild = selectedGuild;
+        try {
+            const pages = (await api('GET', BOT_BASE + '/api/plugin-pages' + guildQuery(guild))).pages || [];
+            if (guild !== selectedGuild) return;
+            pages.forEach(page => {
+                const pane = $(`tab-plugin-${page.plugin}`);
+                if (pane) updatePane(pane, page);
+            });
+        } catch (e) {
+            // Asked again in a minute.
+        }
+    };
+    setInterval(look, 60 * 1000);
+    document.addEventListener('visibilitychange', look);
+}
+
+// The shared styles and doppler.ui, for the pages that ask for them. Put into
+// the page as text, because the sandboxed frame should not need the dashboard.
+let sharedUi = null;
+
+function loadSharedUi() {
+    const read = async name => {
+        const res = await fetch(`/static/${name}`, { cache: 'no-cache' });
+        if (!res.ok) throw new Error(`Could not load the shared styles (HTTP ${res.status}).`);
+        return res.text();
+    };
+    sharedUi = sharedUi || Promise.all(['plugin-ui.css', 'feedback.css', 'feedback.js'].map(read))
+        .then(([styles, feedback, script]) =>
+            `<style>${styles}\n${feedback}</style><script>${script}\nwindow.doppler.ui = DopplerUI;<\/script>`)
+        .catch(error => {
+            sharedUi = null;
+            throw error;
+        });
+    return sharedUi;
+}
+
+function paneMessage(pane, html) {
+    pane.innerHTML = `<div class="m-4 lg:m-0 bg-[#2b2d31] p-6 rounded-lg border border-[#3f4147] text-sm text-gray-300 space-y-4">${html}</div>`;
+}
+
+// What to say instead of the page while a server is selected that the plugin
+// does nothing in; empty when the page can be shown.
+function setPageAvailable(pane, page) {
+    const why = page.active ? ''
+        : page.per_server ? 'off' : 'main-only';
+    if (pane.dataset.why === why) return;
+    pane.dataset.why = why;
+    resetPluginPage(pane);
+}
+
+function resetPluginPage(pane) {
+    pluginFrames.delete(pane.querySelector('iframe'));
+    delete pane.dataset.loaded;
+    delete pane.dataset.revision;
+    pane.replaceChildren();
+}
+
+// After another server is selected. The open page loads again once it is known
+// whether the plugin is on there.
+function resetPluginPages() {
+    document.querySelectorAll('.tab-content[data-plugin]').forEach(resetPluginPage);
+}
+
+let pageLoads = 0;
 
 // Loaded on first open rather than up front: a page nobody visits should not
 // cost a request, and its scripts should not be running in the background.
-async function openPluginPage(pane) {
-    if (typeof pane === 'string') pane = document.getElementById(`tab-${pane}`);
+async function openPluginPage(tabName) {
+    const pane = $(`tab-${tabName}`);
     if (!pane || pane.dataset.loaded) return;
+    if (pane.dataset.why) {
+        paneMessage(pane, pane.dataset.why === 'off'
+            ? `<p>${escapeHtml(pane.dataset.title)} is off in ${escapeHtml(selectedServerName())}. ${document.body.dataset.role === 'moderator' ? 'Someone who manages the plugins can turn it on.' : 'Turn it on under <a href="#plugins" class="text-indigo-400 hover:underline">Plugins</a>.'}</p>`
+            : `<p>${escapeHtml(pane.dataset.title)} only works in the main server. Select that one in the menu to open it.</p>`);
+        return;
+    }
+    const guild = selectedGuild;
+    // Different for each load, so one that was reset meanwhile can tell.
+    const load = String(++pageLoads);
+    pane.dataset.loaded = load;
+    paneMessage(pane, '<p role="status"><span class="dui-busy"></span>Loading the page...</p>');
 
     const pluginId = pane.dataset.plugin;
     try {
-        const res = await fetch(`/api/plugin-page/${pluginId}`);
-        const data = await res.json();
-        if (!res.ok) {
-            pane.innerHTML = `<p class="text-xs text-red-400">${escapeHtml(data.detail || 'Could not load the page.')}</p>`;
-            return;
-        }
+        const [data, shared] = await Promise.all([
+            api('GET', `${BOT_BASE}/api/plugin-page/${pluginId}`),
+            pane.dataset.ui ? loadSharedUi() : '',
+        ]);
+
+        // Another server was selected or the plugin updated meanwhile, and the
+        // page loads again for that.
+        if (guild !== selectedGuild || pane.dataset.loaded !== load) return;
 
         const frame = document.createElement('iframe');
-        frame.className = 'w-full rounded-lg border border-[#3f4147] bg-[#2b2d31]';
-        frame.style.height = '78vh';
+        frame.className = 'page-frame';
+        frame.title = pane.dataset.title;
         // allow-modals as well: without it confirm() silently returns false and
         // alert() does nothing, so a page's "are you sure?" never opens and its
         // error reporting disappears. Pages come from trusted sources only.
         frame.setAttribute('sandbox', 'allow-scripts allow-modals');
-        frame.srcdoc = PLUGIN_PAGE_SHIM + data.html;
+        frame.srcdoc = PLUGIN_PAGE_SHIM + shared + data.html;
 
-        pane.innerHTML = '';
-        pane.appendChild(frame);
-        pluginFrames.set(frame, pluginId);
-        pane.dataset.loaded = '1';
-        pane.dataset.frame = '1';
+        pluginFrames.set(frame, { id: pluginId, guild });
+        pane.dataset.revision = data.revision || '';
+        pane.replaceChildren(frame);
     } catch (e) {
-        pane.innerHTML = '<p class="text-xs text-red-400">Error connecting to the server.</p>';
+        if (guild !== selectedGuild || pane.dataset.loaded !== load) return;
+        delete pane.dataset.loaded;
+        paneMessage(pane, `<p class="text-red-400">${escapeHtml(e.message)}</p>
+            <button type="button" onclick="openPluginPage('${tabName}')"
+                class="bg-indigo-600 hover:bg-indigo-500 text-white font-bold px-4 py-2 rounded transition text-sm">Try again</button>`);
     }
 }

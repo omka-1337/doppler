@@ -11,6 +11,7 @@
 # the build context also breaks the build for the user who owns the project.
 savedata
 plugins
+packages
 config
 secrets
 *.db

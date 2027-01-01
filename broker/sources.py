@@ -18,9 +18,12 @@ import re
 import shutil
 import tarfile
 import tempfile
+import time
 from pathlib import Path
 
 import aiohttp
+
+from dopplerbot.plugins.manifest import PluginManifestError, is_api_compatible, is_plugin_id, parse_manifest
 
 log = logging.getLogger("broker.sources")
 
@@ -37,13 +40,10 @@ class SourceError(Exception):
     """Raised for an unknown source, a bad catalog, or a failed install."""
 
 
-# Same rule as the bot's manifest check. The id becomes a directory name under
-# /plugins, so anything looser -- "../config" -- would reach outside it.
-_PLUGIN_ID = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
-
-
+# The id becomes a directory name under /plugins, so anything looser than the
+# bot's manifest check -- "../config" -- would reach outside it.
 def _check_id(plugin_id) -> str:
-    if not isinstance(plugin_id, str) or not _PLUGIN_ID.match(plugin_id):
+    if not is_plugin_id(plugin_id):
         raise SourceError(f"{plugin_id!r} is not a valid plugin id.")
     return plugin_id
 
@@ -124,9 +124,23 @@ def _archive_url(source: dict) -> str:
     return f"https://codeload.github.com/{source['repo']}/tar.gz/refs/heads/{source['branch']}"
 
 
-async def fetch_catalog(source: dict) -> dict:
-    """Read a source's index.json -- the list of plugins it offers."""
+# {url: (when, catalog)}. Every open dashboard looks for updates by itself, which
+# should not mean a request to GitHub each time.
+_catalogs: dict[str, tuple[float, dict]] = {}
+CATALOG_MAX_AGE = 15 * 60
+
+
+async def fetch_catalog(source: dict, cached: bool = False) -> dict:
+    """Read a source's index.json -- the list of plugins it offers.
+
+    With `cached`, an answer from the last few minutes will do.
+    """
     url = _catalog_url(source)
+    if cached and url in _catalogs:
+        fetched_at, catalog = _catalogs[url]
+        if time.monotonic() - fetched_at < CATALOG_MAX_AGE:
+            return catalog
+
     try:
         async with aiohttp.ClientSession() as session:
             async with session.get(url, timeout=aiohttp.ClientTimeout(total=30)) as response:
@@ -141,9 +155,107 @@ async def fetch_catalog(source: dict) -> dict:
     except json.JSONDecodeError as e:
         raise SourceError(f"{url} is not valid JSON: {e}") from e
 
-    if not isinstance(catalog.get("plugins"), list):
+    if not isinstance(catalog, dict) or not isinstance(catalog.get("plugins"), list):
         raise SourceError(f"{url} has no 'plugins' list.")
+    _catalogs[url] = (time.monotonic(), catalog)
     return catalog
+
+
+def _version_key(version: str) -> tuple[int, ...] | None:
+    """Something to compare, for versions made of numbers; None for any other."""
+    if not re.fullmatch(r"v?\d{1,9}(\.\d{1,9})*", version):
+        return None
+    parts = [int(part) for part in version.removeprefix("v").split(".")]
+    while parts and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def is_newer(offered: str, installed: str) -> bool:
+    """Versions are free-form, so where there is no order, different is newer."""
+    a, b = _version_key(offered), _version_key(installed)
+    if a is None or b is None:
+        return bool(offered) and offered != installed
+    return a > b
+
+
+def _changes_since(changes, installed: str, offered: str) -> list[dict]:
+    """What a source says changed after the installed version, newest first.
+
+    `changes` comes from the source's index.json: {version: text or list of texts}.
+    """
+    if not isinstance(changes, dict):
+        return []
+    known = _version_key(installed) is not None and _version_key(offered) is not None
+    out = []
+    for version, texts in changes.items():
+        if known:
+            wanted = _version_key(version) is not None and is_newer(version, installed) \
+                and not is_newer(version, offered)
+        else:
+            wanted = version == offered
+        texts = [texts] if isinstance(texts, str) else texts
+        if wanted and isinstance(texts, list):
+            out.append({"version": version, "changes": [t for t in texts if isinstance(t, str)]})
+    return sorted(out, key=lambda entry: _version_key(entry["version"]) or (), reverse=True)
+
+
+def update_for(entry: dict, source_name: str, record: dict | None) -> dict | None:
+    """The update a catalogue entry is for the installed plugin, if it is one.
+
+    Only the source it was installed from counts: another one may offer something
+    else under the same id.
+    """
+    if record is None or record.get("source") != source_name:
+        return None
+    installed, offered = str(record.get("version") or ""), str(entry.get("version") or "")
+    if not is_newer(offered, installed):
+        return None
+    api_version = entry.get("api_version")
+    return {
+        "version": offered,
+        "changes": _changes_since(entry.get("changes"), installed, offered),
+        # Only known when the source says which plugin API it needs. If it does
+        # not, install() finds out before it replaces anything.
+        "needs_api": str(api_version) if api_version and not is_api_compatible(str(api_version)) else None,
+    }
+
+
+async def catalog(cached: bool = False) -> tuple[list[dict], dict[str, str]]:
+    """Everything on offer across the configured sources, and what is an update.
+
+    Second in the answer is why a source could not be read, by its name.
+    """
+    installed = load_installed()
+    entries = []
+    errors = {}
+
+    for source in load_sources():
+        try:
+            offered = await fetch_catalog(source, cached)
+        except SourceError as e:
+            errors[source["name"]] = str(e)
+            continue
+
+        for plugin in offered["plugins"]:
+            # The dashboard builds its buttons from the id, and a source is
+            # someone else's file.
+            plugin_id = plugin.get("id") if isinstance(plugin, dict) else None
+            if not is_plugin_id(plugin_id):
+                continue
+            record = installed.get(plugin_id)
+            entries.append({
+                **plugin,
+                "source": source["name"],
+                "source_label": source.get("label", source["name"]),
+                "trusted": bool(source.get("trusted")),
+                "installed": record is not None,
+                "installed_version": record["version"] if record else None,
+                # Only meaningful when installed from a different source.
+                "installed_from": record["source"] if record else None,
+                "update": update_for(plugin, source["name"], record),
+            })
+    return entries, errors
 
 
 def plugin_path(entry: dict) -> str:
@@ -252,17 +364,7 @@ async def install(source_name: str, plugin_id: str) -> dict:
             manifest_file = staging_path / "plugin.json"
             if not manifest_file.is_file():
                 raise SourceError(f"{plugin_id!r} has no plugin.json.")
-
-            # The directory is installed under the id the catalog gave, and the
-            # loader insists the two agree; refuse here rather than install a
-            # plugin that will never load.
-            try:
-                manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as e:
-                raise SourceError(f"{plugin_id!r} has an unreadable plugin.json: {e}") from e
-            if not isinstance(manifest, dict) or manifest.get("id") != plugin_id:
-                found = manifest.get("id") if isinstance(manifest, dict) else None
-                raise SourceError(f"{path}/plugin.json declares id {found!r}, not {plugin_id!r}.")
+            manifest = _check_manifest(manifest_file, plugin_id, path)
 
             target = INSTALLED_ROOT / plugin_id
             INSTALLED_ROOT.mkdir(parents=True, exist_ok=True)
@@ -277,6 +379,20 @@ async def install(source_name: str, plugin_id: str) -> dict:
 
     log.info("Installed %r v%s from %r.", plugin_id, manifest.get("version", "?"), source_name)
     return {"id": plugin_id, "version": manifest.get("version", ""), "source": source_name}
+
+
+def _check_manifest(file: Path, plugin_id: str, path: str) -> dict:
+    """Refuse what the bot could not load, while the old version is still there."""
+    try:
+        manifest = json.loads(file.read_text(encoding="utf-8"))
+        parsed = parse_manifest(manifest)
+    except (PluginManifestError, OSError, ValueError) as e:
+        raise SourceError(f"{plugin_id!r} was not installed: {e}") from e
+    # The directory is installed under the id the catalog gave, and the loader
+    # insists the two agree.
+    if parsed.id != plugin_id:
+        raise SourceError(f"{path}/plugin.json declares id {parsed.id!r}, not {plugin_id!r}.")
+    return manifest
 
 
 def _make_readable(path: Path) -> None:

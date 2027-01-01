@@ -14,7 +14,7 @@ from pathlib import Path
 
 # Version of the plugin API this bot implements. A plugin declares the API
 # version it was written against; see is_api_compatible() for the rule.
-CURRENT_API_VERSION = "2.2"
+CURRENT_API_VERSION = "2.6"
 
 MANIFEST_FILENAME = "plugin.json"
 
@@ -41,9 +41,12 @@ class PagePlugin:
     title: str
     entry: str
     icon: str = "🧩"
+    # Whether the dashboard adds its shared styles and doppler.ui to the page.
+    # Opt-in, so a page that brings its own styles never changes underneath.
+    ui: bool = False
 
     def to_dict(self) -> dict:
-        return {"title": self.title, "entry": self.entry, "icon": self.icon}
+        return {"title": self.title, "entry": self.entry, "icon": self.icon, "ui": self.ui}
 
 
 @dataclass(frozen=True)
@@ -93,22 +96,32 @@ class PluginManifest:
     icon: str = "🧩"
     entrypoint: str = "plugin.py"
     homepage: str = ""
-    # pip requirements the plugin needs. Declared for the dashboard to show;
-    # nothing is installed automatically -- pulling arbitrary packages on a
-    # user's behalf is the operator's decision, not the plugin's.
+    # pip requirements the plugin needs. Nothing is installed automatically --
+    # pulling arbitrary packages on a user's behalf is the operator's decision,
+    # not the plugin's. They approve it in the dashboard; see packages.py.
     requirements: list[str] = field(default_factory=list)
     # Sidecar containers this plugin needs; see ServiceSpec.
     services: list[ServiceSpec] = field(default_factory=list)
     # An optional settings page of the plugin's own; see PagePlugin.
     page: "PagePlugin | None" = None
+    # An optional page for people who are not signed in. Declaring it publishes
+    # nothing: an owner turns it on in the dashboard. See public.py.
+    public_page: "PagePlugin | None" = None
     # Whether the plugin starts enabled the first time it is discovered.
     default_enabled: bool = True
+    # Whether the plugin can serve several servers, each with its own settings.
+    # One that cannot is only ever run in the bot's main server.
+    per_server: bool = False
     # Filesystem location. Empty for manifests fetched from a remote catalog.
     path: Path | None = None
 
     @property
     def module_name(self) -> str:
         return f"{PLUGIN_PACKAGE}.{self.id}"
+
+    def targets_api(self, major: int, minor: int) -> bool:
+        """Whether the plugin was written for this version of the API or a later one."""
+        return tuple(int(p) for p in self.api_version.split(".")[:2]) >= (major, minor)
 
     def to_dict(self) -> dict:
         """Serialisable form, for the dashboard and for catalog indexes."""
@@ -125,7 +138,9 @@ class PluginManifest:
             "requirements": list(self.requirements),
             "services": [service.to_dict() for service in self.services],
             "page": self.page.to_dict() if self.page else None,
+            "public_page": self.public_page.to_dict() if self.public_page else None,
             "default_enabled": self.default_enabled,
+            "per_server": self.per_server,
         }
 
 
@@ -133,6 +148,16 @@ class PluginManifest:
 # relative imports between its own files and so that unloading is a matter of
 # dropping one module prefix from sys.modules.
 PLUGIN_PACKAGE = "doppler_plugins"
+
+
+def plugin_id_of(module_name: str | None) -> str | None:
+    """Which plugin a module belongs to, or None for the bot's own code."""
+    package, _, rest = (module_name or "").partition(".")
+    return rest.partition(".")[0] or None if package == PLUGIN_PACKAGE else None
+
+
+def is_plugin_id(value) -> bool:
+    return isinstance(value, str) and bool(_ID_PATTERN.fullmatch(value))
 
 
 def is_api_compatible(api_version: str) -> bool:
@@ -143,6 +168,16 @@ def is_api_compatible(api_version: str) -> bool:
     except (ValueError, TypeError):
         return False
     return want_major == have_major and want_minor <= have_minor
+
+
+def sidecar_name(plugin_id: str, service_name: str, bot_id: str = "main") -> str:
+    """Container name, and so hostname, of a plugin's sidecar.
+
+    Each bot gets its own: two bots running the same plugin may well configure
+    it differently, and turning it off in one must not take it from the other.
+    """
+    name = f"doppler_plg_{plugin_id}_{service_name}"
+    return name if bot_id == "main" else f"{name}_{bot_id}"
 
 
 _SERVICE_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
@@ -241,16 +276,16 @@ def _parse_services(data: dict, plugin_id: str) -> list[ServiceSpec]:
     return services
 
 
-def _parse_page(data: dict, plugin_id: str, path: Path | None) -> "PagePlugin | None":
-    raw = data.get("page")
+def _parse_page(data: dict, plugin_id: str, path: Path | None, key: str = "page") -> "PagePlugin | None":
+    raw = data.get(key)
     if raw is None:
         return None
     if not isinstance(raw, dict):
-        raise PluginManifestError(f"{plugin_id!r}: 'page' must be an object.")
+        raise PluginManifestError(f"{plugin_id!r}: {key!r} must be an object.")
 
     entry = str(raw.get("entry", "")).strip()
     if not entry:
-        raise PluginManifestError(f"{plugin_id!r}: 'page' declares no entry file.")
+        raise PluginManifestError(f"{plugin_id!r}: {key!r} declares no entry file.")
 
     # Same rule as service file mounts: the page must come from inside the
     # plugin's own folder.
@@ -266,9 +301,11 @@ def _parse_page(data: dict, plugin_id: str, path: Path | None) -> "PagePlugin | 
 
     title = str(raw.get("title", "")).strip()
     if not title:
-        raise PluginManifestError(f"{plugin_id!r}: 'page' declares no title.")
+        raise PluginManifestError(f"{plugin_id!r}: {key!r} declares no title.")
 
-    return PagePlugin(title=title, entry=entry, icon=str(raw.get("icon", "🧩")))
+    return PagePlugin(
+        title=title, entry=entry, icon=str(raw.get("icon", "🧩")), ui=raw.get("ui") is True,
+    )
 
 
 def parse_manifest(data: dict, path: Path | None = None) -> PluginManifest:
@@ -281,7 +318,7 @@ def parse_manifest(data: dict, path: Path | None = None) -> PluginManifest:
         raise PluginManifestError(f"Manifest is missing required field(s): {', '.join(missing)}.")
 
     plugin_id = data["id"]
-    if not isinstance(plugin_id, str) or not _ID_PATTERN.match(plugin_id):
+    if not is_plugin_id(plugin_id):
         raise PluginManifestError(
             f"Invalid plugin id {plugin_id!r}: use 2-32 chars, lowercase letters, "
             "digits and underscores, starting with a letter."
@@ -298,7 +335,7 @@ def parse_manifest(data: dict, path: Path | None = None) -> PluginManifest:
     if not is_api_compatible(api_version):
         raise PluginManifestError(
             f"Plugin {plugin_id!r} targets plugin API {api_version}, "
-            f"but this bot implements {CURRENT_API_VERSION}."
+            f"which this bot does not support (it implements {CURRENT_API_VERSION})."
         )
 
     requirements = data.get("requirements", [])
@@ -318,7 +355,9 @@ def parse_manifest(data: dict, path: Path | None = None) -> PluginManifest:
         requirements=requirements,
         services=_parse_services(data, plugin_id),
         page=_parse_page(data, plugin_id, path),
+        public_page=_parse_page(data, plugin_id, path, "public_page"),
         default_enabled=bool(data.get("default_enabled", True)),
+        per_server=data.get("per_server") is True,
         path=path,
     )
 

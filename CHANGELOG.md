@@ -8,6 +8,74 @@ much less often than the bot around it.
 
 ### Added
 
+- Python packages for plugins. A plugin that needs some shows a **Review packages**
+  button; an owner sees every package and version first, and nothing is installed
+  before they approve. Needs `./doppler update`, since both images change.
+- Plugin API 2.6: `drawing.draw_text()` writes in most languages and with emoji.
+  Pillow and the Noto fonts are included, which adds about 150 MB to the bot's
+  image. Plugins that target an older version keep working unchanged.
+- Update notices. When a plugin's source has a newer version, owners see a count next
+  to Plugins and, on the plugin's card, what changed and an Update button. Sources
+  describe their changes in `index.json`; see Publishing in the plugin reference.
+- Updating or reloading a plugin also refreshes its page, without reloading the
+  dashboard. Anyone else who has the page open is offered a Refresh button.
+- Public pages, such as a leaderboard, that anyone with the link can open without
+  logging in. They are read-only, limited in how often they can be loaded, and off
+  until an owner turns one on under the plugin on the Plugins page. Plugins offer one
+  with plugin API 2.6: `public_page` and `ctx.add_public_endpoint()`. All others keep
+  working unchanged. Update the bot and the dashboard together, as `./doppler update` does.
+- An Activity page, linked from the home page and each bot's sidebar, says who changed
+  what in the dashboard and when. It can be filtered by person and bot, and is for
+  owners only. Tokens, keys and texts are never in it, only that they changed. Plugins
+  need no update: using an action on a plugin's page is recorded by its address.
+- Staff accounts. Anyone can sign in with Discord and ask for access; an owner
+  approves them on the new Staff page and makes them a moderator, who only opens
+  chosen plugin pages, or a manager, who also changes plugin settings. Neither can
+  see tokens or the log, or install plugins. The main server's owner and
+  administrators keep full access and have nothing to set up. Update the bot and
+  the dashboard together, as `./doppler update` does.
+- A bot's name, picture, banner and description can be changed under **Settings →
+  Profile**, with a preview. Discord limits how often a name can change; that is
+  shown next to the name, and the other changes are still saved.
+- A bot can be in several servers, each with its own plugin switches and settings.
+  It is off by default, under Settings → Servers, and then nothing changes: the bot
+  leaves every server but its main one. Plugins start turned off in a new server.
+- Plugin API 2.6: a plugin's settings can hold several channels, categories or
+  roles, a colour, and an uploaded image, and can be grouped in sections. Plugins
+  have to be updated to use them; all others keep working unchanged.
+- Images up to 10 MB can be uploaded to a plugin; before, the limit was 1 MB for
+  the whole request. `doppler.call` in a plugin page can send a file as it is.
+- A switch under Settings → Main Settings lets a bot and its plugins see members'
+  online status and activity. It is off by default and also needs the Presence Intent
+  in Discord's Developer Portal. That is checked first, so it cannot keep the bot
+  offline.
+- Plugin API 2.6: `ctx.can_see_presence` tells a plugin whether that switch is on. All
+  others keep working unchanged.
+- Plugin API 2.5: `ctx.request_user()` tells a plugin's endpoint who is signed in,
+  and `doppler.user()` tells its page, so an action can show a name instead of
+  "Dashboard". Plugins have to be updated to use it; all others keep working
+  unchanged.
+- Plugin API 2.4: settings per server, for plugins that declare `per_server`. All
+  others keep working unchanged, in the main server only.
+- The main bot can be started, stopped and restarted, on the home page and on its
+  Stats page. Owners can still log in while it is stopped.
+- A home page listing every bot, where bots are added, started, stopped,
+  restarted and removed. One install can now run several, each with its own
+  server, plugin settings, sidecar containers and log. A bot's dashboard is at
+  `/bots/<id>`; an existing install keeps its data and becomes the main bot.
+  Upgrading needs `./doppler update`, since the bot and broker images both change.
+- Plugin API 2.3: `ctx.has_plugin()` tells a plugin whether its own bot uses
+  another plugin. The installed files are shared by every bot, so looking in
+  `bot.plugins.manifests` also finds what was installed for a different one.
+  Plugins targeting an earlier 2.x keep loading unchanged.
+- Plugin API 2.3: a plugin page can ask for the dashboard's own buttons, tables,
+  forms and click feedback with `"ui": true`. Existing pages are unchanged.
+- The dashboard works on phones: the menu slides out, plugin pages use the full
+  screen, and forms, lists and dialogs fit and are easy to tap.
+- Backup and restore, under Settings → Backup: one encrypted file with a bot's
+  settings and everything its plugins store. A restore shows what is in the file
+  before anything changes, and can be undone. Tokens and keys that belong to the
+  install are never in the file. Needs `./doppler update`, for a new dependency.
 - Plugin API 2.2: `ctx.economy`, a wallet per member shared by every plugin.
   `balance`, `add`, `take`, `transfer`, `top` and `set`, with the affordability check
   inside the write so two plugins spending at once cannot overdraw. Bots have
@@ -27,8 +95,54 @@ much less often than the bot around it.
   group plugins by author (`doppler/plugins/music`). Without it the plugin is
   expected at the root, as before.
 
+### Changed
+
+- A plugin whose `plugin.json` is invalid or needs a newer plugin API is no longer
+  installed. Before, it replaced a working version and then failed to load.
+- Someone who stops being an administrator of the main server loses access within a
+  minute. Before, they kept it until they logged out.
+- Navigation moved from the top bar to a sidebar on the left. Plugin pages are in
+  collapsible groups named after their author, such as "Sam's Plugins". Each tab
+  has its own address, so a reload stays on it and the back button works.
+- Buttons show that they are working, ignore a second click, and report success
+  or the error in a message on the page instead of a browser pop-up.
+- Secret fields are revealed by a Show button rather than by hovering.
+- The bot container runs a supervisor that keeps one process per bot, and starts
+  the first one as soon as setup has saved a token.
+- `YOUTUBE_OAUTH_REFRESH_TOKEN` from `.env` only reaches the main bot. It was
+  copied into every bot's music settings, and came back after being cleared.
+- On a fresh install the bot waits for first-run setup instead of exiting and
+  being restarted every few seconds. The internal API is already listening by
+  then, so the dashboard can reach it while the token is still being entered,
+  and a slow setup no longer fills the log directory with one file per attempt.
+- The compose project name is pinned, so renaming the directory no longer
+  orphans the running containers.
+- The official plugins moved to their own repository,
+  [omka-1337/doppler-plugins](https://github.com/omka-1337/doppler-plugins).
+
 ### Fixed
 
+- A bot could stay offline after the online status switch restarted it. If a plugin
+  was still busy, the old process never ended, so no new one was started. A bot that
+  has stopped now ends within seconds, whatever a plugin is doing.
+- The broker checks who is asking. Changing sources and their trust, installing
+  plugins and approving packages are only accepted from the dashboard.
+- The Trusted switch and the Remove and Install buttons did nothing for a plugin
+  source with an apostrophe in its name.
+- Once logging in to the dashboard is set up, it stays required. `.env` remembers
+  this as `DASHBOARD_LOGIN_REQUIRED`.
+- The bot container no longer gets the whole project folder, only its own code and the
+  plugins, read-only, and `savedata/` and `logs/`. `./doppler update` applies this; keys
+  and settings stay as they are. A plugin that kept files outside `ctx.data_dir` and
+  `ctx.savedata_dir` loses them when the container is recreated.
+- Errors from Gemini's list of models no longer include the request's address.
+- A bot invited to its first server while already running only settled there, and
+  registered its commands, after a restart.
+- A plugin that crashed while starting left its commands, listeners, buttons,
+  endpoints, background tasks and containers behind, which could also make the
+  next attempt fail. All of it is removed now. Its settings and data are kept.
+- Installing a plugin that another bot had already installed left it switched off
+  on the bot it was being installed for.
 - Enabling a plugin twice could crash it. A plugin whose setup waits on the
   broker takes longer than the dashboard's timeout, so a second click started a
   second load while the first was still running; both passed the "already
@@ -51,17 +165,6 @@ much less often than the bot around it.
   `../config` would have deleted the configuration. Ids are checked now, on
   install too, and only plugins a source's `index.json` lists can be installed
   from it.
-
-### Changed
-
-- On a fresh install the bot waits for first-run setup instead of exiting and
-  being restarted every few seconds. The internal API is already listening by
-  then, so the dashboard can reach it while the token is still being entered,
-  and a slow setup no longer fills the log directory with one file per attempt.
-- The compose project name is pinned, so renaming the directory no longer
-  orphans the running containers.
-- The official plugins moved to their own repository,
-  [omka-1337/doppler-plugins](https://github.com/omka-1337/doppler-plugins).
 
 ## 0.5.0 — 2026-09-11
 
